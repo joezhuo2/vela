@@ -42,14 +42,20 @@ Claude Sonnet 5.6, one run per task. Seconds and thousands of tokens:
 - Both got every task right. These tasks do not show that Vela is more accurate, only that it is as accurate with less.
 - `table` and `npm` were first marked wrong for both because the expected answers in the script were outdated. The script was fixed, and both passed when run again.
 - Approvals were off for Vela, because nobody was there to answer.
-- None of the tasks used a login or a site that fights bots. Those were only checked for Vela, below.
+- None of the tasks used a login or a site that fights bots. Those are below.
 
 ## Sites with bot protection
 
-20 sites known for bot protection, each opened once with a new Chrome profile on a home connection, 29 December 2026. Chrome without Vela was not compared.
+20 sites known for bot protection, each opened once with a new Chrome profile on a home connection, December 29, 2026. Plain Chrome, also with a new profile and no agent, opened the same list the same evening.
 
-- **19 opened with their real content:** Stack Overflow, Indeed, Glassdoor, Udemy, Tripadvisor, Etsy, Nike, Home Depot, Best Buy, Walmart, Zillow, StockX, Canada Goose, Amazon, Ticketmaster, Google, Kayak, G2 and Crunchbase. Some showed a check that cleared by itself.
-- **1 asked for a person:** Reddit. It was handed to the user. On another visit the same day it opened without asking.
+| | Vela | Plain Chrome |
+|---|---|---|
+| Opened with real content | 19 of 20 | 19 of 20 |
+| Asked for a person | Reddit | Reddit |
+
+The others were Stack Overflow, Indeed, Glassdoor, Udemy, Tripadvisor, Etsy, Nike, Home Depot, Best Buy, Walmart, Zillow, StockX, Canada Goose, Amazon, Ticketmaster, Google, Kayak, G2 and Crunchbase. Some showed a check that cleared by itself.
+
+So Vela is not blocked more than normal Chrome, and it does not get past more either. Claude in Chrome and headless browsers were not tried on this list.
 
 This is opening one page, not a long task. Sites change their checks, and many quick visits can bring one up.
 

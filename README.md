@@ -5,6 +5,8 @@
 <h1 align="center">Vela</h1>
 
 <p align="center">
+  <a href="https://github.com/joezhuo2/vela/releases/latest"><img src="https://img.shields.io/github/v/release/joezhuo2/vela?logo=github&color=orange" alt="release"></a>
+  <a href="https://github.com/joezhuo2/vela/releases"><img src="https://img.shields.io/github/downloads/joezhuo2/vela/total?logo=github&color=blue" alt="downloads"></a>
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="platform: Windows">
   <img src="https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white" alt="Rust 2024">
   <img src="https://img.shields.io/badge/MCP-6%20tools-6fd3c0" alt="MCP, 6 tools">
@@ -16,47 +18,51 @@
   <a href="#benchmark">Benchmark</a> •
   <a href="#documentation">Documentation</a> •
   <a href="#development">Development</a> •
+  <a href="#privacy">Privacy</a> •
   <a href="#license">License</a>
 </p>
 
 > Vela is a web browser for AI agents. It drives real Chrome, shows pages to the agent as short lines of text, checks every step it takes, and asks you before it buys, sends or deletes anything.
 
-<p align="center">
-  <img src="assets/app.png" alt="The Vela window: a session list, a live view of the agent's page and the list of its steps" width="720">
-</p>
+> [!IMPORTANT]
+> Vela runs on Windows and needs Google Chrome. It has its own Chrome profile,
+> apart from your everyday one.
 
 ## Install
 
-You need Windows, Google Chrome and [Rust](https://rustup.rs).
+Get the latest zip from
+[Releases](https://github.com/joezhuo2/vela/releases/latest) and unpack it where
+it can stay.
 
+- Open `vela-app.exe`. It shows the command that connects Claude Code:
+
+```bash
+claude mcp add -s user vela -- "C:\path\to\vela.exe" mcp
 ```
-cargo build --release
-claude mcp add -s user vela -- "<path to vela>\target\release\vela.exe" mcp
-```
 
-Any MCP client works the same way. `vela-app.exe` opens the window, and it opens by itself when an agent needs you.
+- Other MCP clients work the same way: run `vela.exe` with `mcp`.
+- Open a site in the window and sign in once. Your agents stay signed in there.
 
-> [!IMPORTANT]
-> Vela has its own Chrome profile, apart from your everyday one. Sign in to a
-> site once from the Vela window and your agents stay signed in there.
+> [!NOTE]
+> The files are not signed, so Windows may warn you the first time.
 
 ## Features
 
 | | What it does |
 |---|---|
-| **Checked steps** | Finds the element, checks nothing covers it, acts, and confirms the result. A failed step says why |
-| **Few tokens** | Pages are short lines with refs like `e12`. After a step the agent gets only what changed |
-| **Many steps per call** | A whole form, or "click until gone" for a Load more button, is one call |
-| **Real browser** | Your Chrome, your connection, natural input and a pause between pages on the same site |
-| **You take over** | Sign-ins, 2FA and human checks are handed to you, then the agent goes on |
+| **[Checked steps](docs/features.md#steps)** | Finds the element, checks that nothing covers it, acts, and confirms the result. A failed step says why |
+| **[Few tokens](docs/features.md#reading-pages)** | Pages are short lines with refs like `e12`, and after a step the agent gets only what changed |
+| **[Many steps per call](docs/tools.md#steps)** | A whole form, or "click until gone" for a Load more button, is one call |
+| **[Real browser](docs/features.md#pace)** | Your Chrome, your connection, natural input and a pause between pages on the same site |
+| **[You take over](docs/features.md#sign-ins-and-human-checks)** | Sign-ins, second steps and human checks are handed to you, then the agent goes on |
 | **[Approvals](docs/safety.md)** | Buying, sending, deleting, passwords and uploads wait for your yes |
-| **Parallel sessions** | Each agent gets its own tabs. A session can also be isolated from your logins |
-| **Flows** | Save the steps that worked under a name and run them again with new values |
-| **Log** | Every step is shown in the window and saved, with secrets left out |
+| **[Parallel sessions](docs/features.md#sessions)** | Each agent has its own tabs, and can be isolated from your logins |
+| **[Flows](docs/features.md#flows)** | Save the steps that worked under a name and run them again with new values |
+| **[The window](docs/features.md#the-window)** | Every session with a live view and a log of each step |
 
 > [!NOTE]
-> Vela does not solve CAPTCHAs or fake its identity. Some sites still turn
-> agents away, and then it asks you.
+> Vela does not solve CAPTCHAs or fake its identity. On 20 bot-protected sites it
+> was let in exactly as often as plain Chrome: 19 of 20.
 
 ## Benchmark
 
@@ -74,22 +80,36 @@ The same 15 web tasks with Claude Sonnet 5.6, run once each on December 29, 2026
 
 ## Documentation
 
-| | |
+| File | What it covers |
 |---|---|
-| [Tools and commands](docs/tools.md) | The six MCP tools, targets and the command line |
-| [Safety](docs/safety.md) | Approvals, site rules, page text, and what Vela cannot protect you from |
-| [Benchmark](docs/benchmark.md) | Tasks, numbers and how to run it |
-| [Architecture](docs/architecture.md) | Processes, files and memory use |
-| [App map](APP-MAP.md) | Every region of the window and its code |
-| [Changelog](CHANGELOG.md) | What changed |
+| [docs/features.md](docs/features.md) | Every feature in detail |
+| [docs/tools.md](docs/tools.md) | The six MCP tools, steps, targets and the command line |
+| [docs/safety.md](docs/safety.md) | Approvals, site rules, logins, and what Vela cannot protect you from |
+| [docs/privacy.md](docs/privacy.md) | What Vela stores and who sees your pages |
+| [docs/benchmark.md](docs/benchmark.md) | Tasks, numbers, limits and how to run it |
+| [docs/development.md](docs/development.md) | Building, testing and releasing |
+| [docs/architecture.md](docs/architecture.md) | Processes, source files and memory use |
+| [APP-MAP.md](APP-MAP.md) | Which code draws each part of the window |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 
 ## Development
 
-```
+Vela is written in Rust, with egui for the window. You need stable Rust.
+
+```bash
+git clone https://github.com/joezhuo2/vela.git
+cd vela
+cargo build --release
 cargo test
 ```
 
-The browser tests start their own Chrome with a temporary profile.
+More is in [docs/development.md](docs/development.md).
+
+## Privacy
+
+Vela has no account and no telemetry. Pages go to your agent, and so to the
+company that runs its model. [docs/privacy.md](docs/privacy.md) lists every file
+it keeps.
 
 ## License
 
