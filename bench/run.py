@@ -17,8 +17,6 @@ TASKS = {
                 [r"It'?s gone", r"It'?s enabled", r"LEFT", r"MIDDLE", r"RIGHT", r"BOTTOM", r"user3"]),
     "clothes": ("On https://automationexercise.com/products search for 'jeans', empty the cart if it has anything in it, then add the two cheapest results to the cart (one each), open the cart and tell me the two product names and the sum of their prices. Do not check out.",
                 [r"Rs\.? ?\d+|\d{3,4}"]),
-}
-UNSEEN = {
     "quotes": ("On https://quotes.toscrape.com, look at every quote tagged 'love' (all pages of that tag). Which author has the second most of them, and on what date and in what place was that author born, according to the site?",
                [r"Jane Austen", r"December 16, 1775|16 December 1775", r"Steventon"]),
     "laptops": ("On https://webscraper.io/test-sites/e-commerce/more/computers/laptops, load the whole list of laptops. How many laptops are there, and what is the most expensive one with its price?",
@@ -29,6 +27,16 @@ UNSEEN = {
               [r"11 Oct(ober)? 2018|October 11, 2018", r"227", r"309", r"\b(4|four)\b"]),
     "drop": ("On https://jqueryui.com/droppable/ drag the small box onto the target box in the demo. Then open the Slider demo at https://jqueryui.com/slider/ and move its handle to the far right end. Tell me the text in the target box after the drop, and whether the slider handle reached the right end.",
              [r"Dropped!", r"yes|reached|right end|100"]),
+}
+UNSEEN = {
+    "hockey": ("On https://www.scrapethissite.com/pages/forms/ search for the team 'Boston Bruins'. How many seasons are listed for it in total, and in which year did it have the most wins, with how many wins?",
+               [r"\b21\b", r"2008", r"\b53\b"]),
+    "table": ("On https://datatables.net/examples/basic_init/zero_configuration.html sort the example table by salary, highest first. Tell me the first three names with their salaries.",
+              [r"Angelica Ramos", r"1,200,000", r"Fiona Green", r"Paul Byrd"]),
+    "alert": ("On https://www.demoblaze.com open the Laptops category, open 'MacBook air', add it to the (empty) cart, then open the cart and tell me the total. Do not place the order.",
+              [r"\b700\b"]),
+    "npm": ("On https://www.npmjs.com open the page of the package left-pad and tell me its version and its license as shown there.",
+            [r"1\.3\.0", r"WTFPL"]),
 }
 TASKS |= UNSEEN
 
