@@ -29,4 +29,15 @@ Text from a page reaches the agent inside a tag with a random name, with a warni
 
 ## Blocked pages
 
-Vela uses normal Chrome with your own connection, waits between pages on one site, and slows down when a site says it is busy. It does not hide that it is automated beyond that, and it does not solve CAPTCHAs. When a check appears, it asks you.
+Vela uses normal Chrome with your own connection, waits between pages on one site, and slows down when a site says it is busy. It does not hide that it is automated beyond that, and it does not solve CAPTCHAs.
+
+- A check that clears by itself gets 8 seconds. If it is still there, Vela asks you, and the agent goes on by itself once the check is gone.
+- If a site refuses the browser outright, the agent is told to stop trying.
+
+## Logins
+
+You sign in, or you approve the agent typing a password. Passwords are kept out of the activity log. Logins stay in Vela's Chrome profile after Vela closes, including those that a site would normally end with the browser.
+
+> [!NOTE]
+> Vela tells Chrome to pick up the last session, so closing Vela does not sign
+> you out anywhere. Sign out on the site itself.

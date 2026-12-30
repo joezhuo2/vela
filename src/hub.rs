@@ -484,7 +484,7 @@ impl Hub {
                 continue;
             }
             let end = Instant::now() + SPLASH;
-            while r.is_ok() && Instant::now() < end && t.js("!!document.body && !document.body.innerText.trim() && !document.querySelector('input,button,a,img,iframe')").is_ok_and(|v| v == true) {
+            while r.is_ok() && Instant::now() < end && t.js("!!document.body && !__v.snap({p:'',all:true}).lines.some(l => !l[1].startsWith('(image'))").is_ok_and(|v| v == true) {
                 std::thread::sleep(Duration::from_millis(250));
             }
             return r.map(|()| t);
