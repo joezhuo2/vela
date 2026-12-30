@@ -293,12 +293,15 @@
   const signals = () => {
     const vis = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && r.bottom > 0 && r.top < Math.max(innerHeight, 900); };
     const t = document.title.toLowerCase();
-    const wall = /^(just a moment|attention required|access denied|are you a robot|robot check|security check|verify you are human|pardon our interruption|human verification)/.test(t);
+    const wall = /^(just a moment|are you a robot|robot check|security check|verify you are human|pardon our interruption|human verification)/.test(t);
     const cap = [...document.querySelectorAll(CAP)].some(e => vis(e) && !(e.src || '').includes('size=invisible'));
-    const words = document.body && document.body.innerText.length < 1500 && /verify (that )?you('| a)re (a )?human|unusual traffic|press (&|and) hold|are you a robot|not a robot|confirm you('| a)re (a )?human/i.test(document.body.innerText);
+    const long = (document.body?.innerText.length || 0) >= 1500;
+    const big = [...document.querySelectorAll('iframe[src*="recaptcha"][src*="bframe"],iframe[src*="hcaptcha.com"][src*="frame=challenge"]')].some(vis);
+    const words = document.body && !long && /verify (that )?you('| a)re (a )?human|unusual traffic|press (&|and) hold|are you a robot|not a robot|confirm you('| a)re (a )?human/i.test(document.body.innerText);
     const pw = [...document.querySelectorAll('input[type=password]')].some(vis2);
     const otp = [...document.querySelectorAll('input[autocomplete=one-time-code]')].some(vis2);
-    return { challenge: wall || cap || !!words, denied: /^access denied/.test(t), password: pw, otp };
+    const denied = !cap && !long && (/^(access denied|attention required|403 forbidden)/.test(t) || /you have been blocked|access (to this page )?(has been|is) denied/i.test(document.body?.innerText || ''));
+    return { challenge: !denied && (wall || big || (cap && !long) || !!words), denied, check: cap && long && !big, password: pw, otp };
   };
   const vis2 = el => el.getBoundingClientRect().width > 20 && seen(el);
 

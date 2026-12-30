@@ -1,0 +1,6 @@
+<!doctype html><title>Just a moment...</title><body><script>
+const q=location.search.slice(1),real='<h1>Real page</h1><p>'+'Some text. '.repeat(200)+'</p>';
+if(q==='no'){document.title='Access Denied';document.body.innerHTML='<h1>Access Denied</h1>You have been blocked.'}
+else if(q==='form'){document.title='Contact';document.body.innerHTML=real+'<label>Comment <input></label><iframe src="about:blank#https://www.google.com/recaptcha/api2/anchor" width=300 height=80></iframe>';scrollTo(0,9999)}
+else{document.body.innerHTML='<p>Verify you are human</p>';setTimeout(()=>{document.title='Shop';document.body.innerHTML=real},q*1000)}
+</script></body>

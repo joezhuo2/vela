@@ -71,7 +71,7 @@ pub fn words(text: &str) -> Option<&'static str> {
         Some("delete")
     } else if has(text, BUY) {
         Some("purchase")
-    } else if has(text, SEND) {
+    } else if has(&text.to_lowercase().replace("sign in", "").replace("sign out", ""), SEND) {
         Some("send")
     } else {
         None
@@ -139,7 +139,7 @@ mod tests {
         let b = |n: &str| json!({"role": "button", "name": n, "tag": "BUTTON"});
         for (n, k) in [
             ("Buy now", Some("purchase")), ("Pay $20.00", Some("purchase")), ("Send", Some("send")), ("Delete account", Some("delete")), ("Add to cart", None),
-            ("Search", None), ("Postpone", None), ("Accept cookies", None), ("Proceed to checkout", None), ("Cancel", None),
+            ("Search", None), ("Postpone", None), ("Accept cookies", None), ("Proceed to checkout", None), ("Cancel", None), ("Sign in", None), ("Sign out", None), ("Sign up", Some("send")), ("Sign document", Some("send")),
         ] {
             assert_eq!(click(&b(n)), k, "{n}");
         }

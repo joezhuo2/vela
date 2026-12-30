@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const FREEZE: Duration = Duration::from_secs(120);
 const FORGET: Duration = Duration::from_secs(1800);
 const LEFT: Duration = Duration::from_secs(120);
+const CLEARS: Duration = Duration::from_secs(8);
 const ANSWER: Duration = Duration::from_secs(1800);
 const PATIENCE: Duration = Duration::from_secs(45);
 
@@ -42,6 +43,7 @@ struct Data {
     used: Instant,
     slot: Option<Receiver<Res>>,
     asked_url: String,
+    wall: bool,
     owner: u64,
     left: Option<Instant>,
     closing: bool,
@@ -416,6 +418,7 @@ impl Hub {
                         used: Instant::now(),
                         slot: None,
                         asked_url: String::new(),
+                        wall: false,
                         owner: conn,
                         left: None,
                         closing: false,
@@ -660,6 +663,7 @@ impl Hub {
                 let t = {
                     let mut d = s.d.lock().unwrap();
                     d.held = None;
+                    d.wall = false;
                     d.used = Instant::now();
                     d.tabs.get(d.active).cloned()
                 };
@@ -769,17 +773,60 @@ impl Hub {
         self.need_app();
     }
 
+    fn watch_wall(&self, s: &Arc<Session>, t: &Arc<Tab>) {
+        let (hub, s, t) = (self.arc(), s.clone(), t.clone());
+        std::thread::spawn(move || {
+            let mut clear = 0;
+            while clear < 2 {
+                std::thread::sleep(Duration::from_millis(1500));
+                if !s.d.lock().unwrap().wall || t.lock().gone {
+                    return;
+                }
+                let ok = t.js("document.readyState === 'complete' && !__v.signals().challenge").is_ok_and(|v| v == true);
+                clear = if ok { clear + 1 } else { 0 };
+            }
+            {
+                let mut d = s.d.lock().unwrap();
+                if !std::mem::take(&mut d.wall) {
+                    return;
+                }
+                d.held = None;
+                d.used = Instant::now();
+            }
+            let _ = t.place(false);
+            s.free.notify_all();
+            hub.publish();
+            hub.tick.notify_all();
+        });
+    }
+
     fn snapshot(&self, s: &Arc<Session>, t: &Arc<Tab>, opts: Value) -> Result<Page, String> {
         let mut o = json!({"p": "", "refs": true});
         for (k, v) in opts.as_object().into_iter().flatten() {
             o[k] = v.clone();
         }
-        let p = Page::from(t.snap(&o)?);
-        if p.sig["challenge"] == true && !safety::local(&safety::host(&p.url)) {
-            let mut d = s.d.lock().unwrap();
-            if d.asked_url != p.url {
+        let mut p = Page::from(t.snap(&o)?);
+        let walled = |p: &Page| p.sig["challenge"] == true && !safety::local(&safety::host(&p.url));
+        if !walled(&p) {
+            s.d.lock().unwrap().asked_url.clear();
+        } else if s.d.lock().unwrap().asked_url != p.url {
+            let end = Instant::now() + CLEARS;
+            while walled(&p) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(700));
+                if let Ok(n) = t.snap(&o) {
+                    p = Page::from(n);
+                }
+            }
+            if !walled(&p) {
+                let _ = t.settle(Duration::from_secs(5));
+                return Ok(Page::from(t.snap(&o)?));
+            }
+            {
+                let mut d = s.d.lock().unwrap();
                 d.asked_url.clone_from(&p.url);
+                d.wall = true;
                 drop(d);
+                self.watch_wall(s, t);
                 self.hold(s, &format!("{} wants to check that a person is here. Open the window, finish the check, then hand back.", safety::host(&p.url)));
             }
         }
@@ -858,8 +905,15 @@ impl Hub {
         }
         if s.d.lock().unwrap().held.is_some() {
             out += "This site wants a human check. The user has been asked to do it; call user to wait for them. Do not try to get past it yourself.\n";
+        } else if p.sig["challenge"] == true && !safety::local(&safety::host(&p.url)) {
+            out += "The human check is still there. Call user with ask, or stop and tell the user. Do not try to get past it yourself.\n";
+        } else if p.sig["denied"] == true {
+            out += "This site refused the browser. Trying again will not help: use another source, or tell the user.\n";
         } else if status >= 400 {
             out += &format!("Note: the site answered with HTTP {status}.\n");
+        }
+        if p.sig["check"] == true && t.lock().shown_url != p.url {
+            out += "Note: a form here has a human check. Fill in the rest, then call user with ask for the check.\n";
         }
         if (p.sig["otp"] == true || p.sig["password"] == true) && t.lock().shown_url != p.url {
             out += "Note: this page asks for a sign-in. Use user with ask so the user signs in; the login is then saved.\n";
@@ -1268,7 +1322,8 @@ impl Hub {
                     t.type_text(&val, slow)?;
                     done()?;
                     if safety::secret(&i) {
-                        return Ok(String::new());
+                        got.clone_from(&val);
+                        break;
                     }
                     let Ok(g) = check() else { return Ok(String::new()) };
                     got = g;

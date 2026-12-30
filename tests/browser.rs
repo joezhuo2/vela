@@ -3,6 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -13,8 +14,18 @@ fn serve() -> u16 {
         for mut s in l.incoming().flatten() {
             std::thread::spawn(move || {
                 let mut b = [0; 4096];
-                let n = s.read(&mut b).unwrap_or(0);
-                let q = String::from_utf8_lossy(&b[..n]).into_owned();
+                let mut q = String::new();
+                loop {
+                    let n = s.read(&mut b).unwrap_or(0);
+                    q += &String::from_utf8_lossy(&b[..n]);
+                    let size = q.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    if n == 0 || q.split_once("\r\n\r\n").is_some_and(|(_, body)| body.len() >= size) {
+                        break;
+                    }
+                }
+                if q.split(' ').nth(1).is_some_and(|p| p.starts_with("/auth")) {
+                    return auth(&mut s, &q);
+                }
                 let path = q.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap_or("").trim_start_matches('/').to_owned();
                 let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/site").join(&path);
                 let (code, body) = std::fs::read(&file).map_or((404, b"missing".to_vec()), |b| (200, b));
@@ -25,6 +36,35 @@ fn serve() -> u16 {
         }
     });
     port
+}
+
+static PHONE: AtomicBool = AtomicBool::new(false);
+
+fn auth(s: &mut TcpStream, q: &str) {
+    let path = q.split(' ').nth(1).unwrap();
+    let body = q.split_once("\r\n\r\n").map_or("", |x| x.1);
+    let has = |c: &str| q.lines().any(|l| l.to_lowercase().starts_with("cookie:") && l.contains(c));
+    let page = |t: &str, b: &str| ("200 OK", String::new(), format!("<!doctype html><title>{t}</title><h1>{t}</h1>{b}"));
+    let go = |to: &str, set: &str| ("303 See Other", format!("Location: {to}\r\n{set}"), String::new());
+    let kind = if path.contains("short") { "short" } else { "long" };
+    let form = format!("<form method=post action=/auth/{kind}><label>User <input name=u></label><label>Password <input name=p type=password></label><button>Sign in</button></form>");
+    let (code, head, body) = match path {
+        "/auth/check" if has("half=1") => go("/auth/code", ""),
+        "/auth/phone" => {
+            PHONE.store(true, Relaxed);
+            page("ok", "")
+        }
+        "/auth/ok" => page(if PHONE.load(Relaxed) { "yes" } else { "no" }, ""),
+        "/auth/approve" if PHONE.load(Relaxed) => go("/auth/account", "Set-Cookie: long=1; Max-Age=86400; Path=/\r\n"),
+        "/auth/code" => page("Enter your code", "<label>Code <input autocomplete=one-time-code></label><script>setInterval(async()=>{if((await(await fetch('/auth/ok')).text()).includes('yes'))location='/auth/approve'},300)</script>"),
+        "/auth/account" if has("long=1") || has("short=1") => page("Account of ada", "<p>Balance 42</p><a href=/auth/out>Sign out</a>"),
+        "/auth/account" => go("/auth/long", ""),
+        _ if body == "u=ada&p=test-pass-1" && kind == "long" => go("/auth/check", "Set-Cookie: half=1; Path=/\r\n"),
+        _ if body == "u=ada&p=test-pass-1" => go("/auth/account", "Set-Cookie: short=1; Path=/\r\n"),
+        _ if !body.is_empty() => page("Sign in", &format!("<p>Wrong password</p>{form}")),
+        _ => page("Sign in", &form),
+    };
+    let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: text/html\r\n{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
 }
 
 struct Agent {
@@ -283,6 +323,94 @@ fn live_picture_of_still_pages() {
         let f = app.until(|v| v["ev"] == "frame" && v["session"] == *n);
         assert!(f["data"].as_str().unwrap().len() > 2000);
     }
+}
+
+#[test]
+fn logins() {
+    let mut a = Agent::new("login");
+    let page = a.open_on("shop.localhost", "auth/account");
+    assert!(page.contains("asks for a sign-in") && page.contains("Password"), "{page}");
+    let mut app = a.app();
+    let fill = |a: &mut Agent, p: &str| a.send("tools/call", json!({"name": "act", "arguments": {"steps": [{"do": "fill", "on": "User", "text": "ada"}, {"do": "fill", "on": "Password", "text": p, "to": "enter"}]}}));
+    fill(&mut a, "test-pass-1");
+    assert_eq!(app.answer(false, false)["kind"], "password");
+    assert!(a.read().to_string().contains("said no"));
+    fill(&mut a, "nope");
+    app.answer(true, false);
+    let t = a.read().to_string();
+    assert!(t.contains("Wrong password"), "{t}");
+    fill(&mut a, "test-pass-1");
+    app.answer(true, false);
+    let t = a.read().to_string();
+    assert!(t.contains("Enter your code") && t.contains("asks for a sign-in"), "{t}");
+    a.send("tools/call", json!({"name": "user", "arguments": {"ask": "Enter the code"}}));
+    let v = app.until(|v| v["sessions"][0]["held"] == "Enter the code");
+    let name = v["sessions"][0]["name"].clone();
+    app.send(json!({"cmd": "take", "session": name}));
+    let mut phone = TcpStream::connect(("127.0.0.1", a.port)).unwrap();
+    write!(phone, "GET /auth/phone HTTP/1.1\r\n\r\n").unwrap();
+    let _ = phone.read(&mut [0; 64]);
+    std::thread::sleep(Duration::from_secs(2));
+    app.send(json!({"cmd": "release", "session": name}));
+    let t = a.read().to_string();
+    assert!(t.contains("Account of ada") && t.contains("Balance 42"), "{t}");
+    let log = std::fs::read_dir(a.home.join("logs")).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap_or_default()).collect::<String>();
+    assert!(log.contains("Password") && !log.contains("test-pass-1"), "{log}");
+
+    let at = |a: &Agent, p: &str| format!("http://shop.localhost:{}/{p}", a.port);
+    let u = at(&a, "auth/account");
+    let (_, t) = a.call("open", json!({"url": u, "session": "other"}));
+    assert!(t.contains("Balance 42"), "{t}");
+    let (_, t) = a.call("open", json!({"url": u, "session": "alone", "isolated": true}));
+    assert!(t.contains("Password") && !t.contains("Balance"), "{t}");
+
+    let u2 = format!("http://bank.localhost:{}/auth/short", a.port);
+    a.call("open", json!({"url": u2, "session": "bank"}));
+    a.send("tools/call", json!({"name": "act", "arguments": {"session": "bank", "steps": [{"do": "fill", "on": "User", "text": "ada"}, {"do": "fill", "on": "Password", "text": "test-pass-1", "to": "enter"}]}}));
+    app.answer(true, false);
+    assert!(a.read().to_string().contains("Balance 42"));
+    drop(app);
+    Command::new(env!("CARGO_BIN_EXE_vela")).arg("stop").env("VELA_HOME", &a.home).output().unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let (_, t) = a.call("open", json!({"url": u, "session": "later"}));
+    assert!(t.contains("Balance 42"), "lasting login lost: {t}");
+    let (_, t) = a.call("open", json!({"url": u2.replace("short", "account"), "session": "later2"}));
+    assert!(t.contains("Balance 42"), "session login lost: {t}");
+    let pages = |a: &Agent| {
+        let c: Value = serde_json::from_str(&std::fs::read_to_string(a.home.join("chrome.json")).unwrap()).unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", c["port"].as_u64().unwrap() as u16)).unwrap();
+        write!(s, "GET /json/list HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let (mut t, mut b) = (String::new(), [0; 4096]);
+        while let Ok(n @ 1..) = s.read(&mut b) {
+            t += &String::from_utf8_lossy(&b[..n]);
+        }
+        (t.matches("\"type\": \"page\"").count(), c["pid"].as_u64().unwrap(), t)
+    };
+    let (n, pid, t) = pages(&a);
+    assert_eq!(n, 2, "after a stop: {t}");
+    Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let (_, t) = a.call("open", json!({"url": u2.replace("short", "account"), "session": "after"}));
+    assert!(t.contains("Balance 42"), "login lost after a crash: {t}");
+    std::thread::sleep(Duration::from_secs(1));
+    let (n, _, t) = pages(&a);
+    assert_eq!(n, 1, "after a crash: {t}");
+}
+
+#[test]
+fn human_checks() {
+    let mut a = Agent::new("wall");
+    let page = a.open_on("shop.localhost", "wall.html?3");
+    assert!(page.contains("Real page") && !page.contains("human check"), "{page}");
+    let page = a.open_on("shop.localhost", "wall.html?no");
+    assert!(page.contains("refused the browser"), "{page}");
+    let page = a.open_on("shop.localhost", "wall.html?form");
+    assert!(page.contains("a form here has a human check") && page.contains("Comment"), "{page}");
+    let page = a.open_on("shop.localhost", "wall.html?11");
+    assert!(page.contains("wants a human check"), "{page}");
+    let (ok, t) = a.call("look", json!({}));
+    assert!(ok && t.contains("Real page"), "{t}");
 }
 
 #[test]
