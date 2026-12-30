@@ -221,7 +221,7 @@
       const r = el.getBoundingClientRect(), hid = cs.visibility !== 'visible';
       const field = native(el);
       if ((r.width <= 1 || r.height <= 1) && !(field && !hid && r.width + r.height > 0) && (cs.overflow !== 'visible' || cs.clip !== 'auto' || cs.clipPath !== 'none')) return;
-      if (r.width > 0 && (r.right + scrollX <= 0 || r.bottom + scrollY <= 0)) return;
+      if (r.width > 0 && r.height > 0 && (r.right + scrollX <= 0 || r.bottom + scrollY <= 0)) return;
       const v = inView(r), ghost = c.ghost || cs.opacity === '0';
       const k = { ...c, v, ghost, mute: hid || parseFloat(cs.fontSize) < 2, ptr: cs.cursor === 'pointer' };
       if (tag === 'IFRAME' || tag === 'FRAME') {
@@ -298,7 +298,8 @@
     const long = (document.body?.innerText.length || 0) >= 1500;
     const big = [...document.querySelectorAll('iframe[src*="recaptcha"][src*="bframe"],iframe[src*="hcaptcha.com"][src*="frame=challenge"]')].some(vis);
     const words = document.body && !long && /verify (that )?you('| a)re (a )?human|unusual traffic|press (&|and) hold|are you a robot|not a robot|confirm you('| a)re (a )?human/i.test(document.body.innerText);
-    const pw = [...document.querySelectorAll('input[type=password]')].some(vis2);
+    const pw = [...document.querySelectorAll('input[type=password]')].some(vis2) || (/\b(sign|log)[-_ ]?in\b/i.test(t + ' ' + location.pathname + location.search.slice(0, 200)) &&
+      [...document.querySelectorAll('input[type=email],input[autocomplete*=username],input[name*=email i],input[name*=user i],input[name*=login i],input[name=identifier]')].some(vis2));
     const otp = [...document.querySelectorAll('input[autocomplete=one-time-code]')].some(vis2);
     const denied = !cap && !long && (/^(access denied|attention required|403 forbidden)/.test(t) || /you have been blocked|access (to this page )?(has been|is) denied/i.test(document.body?.innerText || ''));
     return { challenge: !denied && (wall || big || (cap && !long) || !!words), denied, check: cap && long && !big, password: pw, otp };

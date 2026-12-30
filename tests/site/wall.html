@@ -1,6 +1,7 @@
-<!doctype html><title>Just a moment...</title><body><script>
+<!doctype html><title>Just a moment...</title><body style="margin:0"><script>
 const q=location.search.slice(1),real='<h1>Real page</h1><p>'+'Some text. '.repeat(200)+'</p>';
 if(q==='no'){document.title='Access Denied';document.body.innerHTML='<h1>Access Denied</h1>You have been blocked.'}
 else if(q==='form'){document.title='Contact';document.body.innerHTML=real+'<label>Comment <input></label><iframe src="about:blank#https://www.google.com/recaptcha/api2/anchor" width=300 height=80></iframe>';scrollTo(0,9999)}
+else if(q==='splash'){document.title='App';document.body.innerHTML='<canvas width=600 height=400></canvas>';setTimeout(()=>{document.title='App login';document.body.innerHTML='<div style="position:relative"><div style="position:fixed;inset:0"><div role=dialog><h1>Log in</h1><label>Email <input type=email></label></div></div></div>'},2500)}
 else{document.body.innerHTML='<p>Verify you are human</p>';setTimeout(()=>{document.title='Shop';document.body.innerHTML=real},q*1000)}
 </script></body>

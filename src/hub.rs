@@ -16,6 +16,7 @@ const FREEZE: Duration = Duration::from_secs(120);
 const FORGET: Duration = Duration::from_secs(1800);
 const LEFT: Duration = Duration::from_secs(120);
 const CLEARS: Duration = Duration::from_secs(8);
+const SPLASH: Duration = Duration::from_secs(4);
 const ANSWER: Duration = Duration::from_secs(1800);
 const PATIENCE: Duration = Duration::from_secs(45);
 
@@ -481,6 +482,10 @@ impl Hub {
                 drop_tab(&mut s.d.lock().unwrap(), &t);
                 t.close();
                 continue;
+            }
+            let end = Instant::now() + SPLASH;
+            while r.is_ok() && Instant::now() < end && t.js("!!document.body && !document.body.innerText.trim() && !document.querySelector('input,button,a,img,iframe')").is_ok_and(|v| v == true) {
+                std::thread::sleep(Duration::from_millis(250));
             }
             return r.map(|()| t);
         }

@@ -407,6 +407,8 @@ fn human_checks() {
     assert!(page.contains("refused the browser"), "{page}");
     let page = a.open_on("shop.localhost", "wall.html?form");
     assert!(page.contains("a form here has a human check") && page.contains("Comment"), "{page}");
+    let page = a.open_on("shop.localhost", "wall.html?splash");
+    assert!(page.contains("Email") && page.contains("asks for a sign-in"), "{page}");
     let page = a.open_on("shop.localhost", "wall.html?11");
     assert!(page.contains("wants a human check"), "{page}");
     let (ok, t) = a.call("look", json!({}));
