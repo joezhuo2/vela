@@ -38,6 +38,7 @@ pub fn tools() -> Value {
         tool("look", "Read the current page again, or part of it. With no arguments: the page from the current scroll position.", json!({
             "find": {"type": "string", "description": "Only lines with these words; the cheapest way to find something"},
             "text": {"type": "boolean", "description": "Full reading text without refs"},
+            "js": {"type": "string", "description": "Read-only JavaScript whose result is returned, best for collecting many items, like [...document.querySelectorAll('.item')].map(e=>e.innerText)"},
             "from": {"type": "integer", "description": "Start at this line"},
             "on": {"type": "string", "description": "One element in full, with link addresses"},
             "screenshot": {"type": "boolean", "description": "Picture; for canvas, charts and layout only"},
@@ -141,6 +142,7 @@ pub fn run() {
                     continue;
                 }
                 q["cmd"] = tool.into();
+                q["stays"] = true.into();
                 if q["session"].as_str().is_none_or(str::is_empty) {
                     q["session"] = name.lock().unwrap().clone().into();
                 }

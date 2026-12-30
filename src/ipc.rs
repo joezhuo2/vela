@@ -4,8 +4,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-pub fn spawn(args: &[&str]) -> std::io::Result<()> {
-    let mut c = std::process::Command::new(std::env::current_exe()?);
+fn spawn(exe: &str, args: &[&str]) -> std::io::Result<()> {
+    let mut c = std::process::Command::new(std::env::current_exe()?.with_file_name(format!("{exe}{}", std::env::consts::EXE_SUFFIX)));
     c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
@@ -22,6 +22,10 @@ pub fn spawn(args: &[&str]) -> std::io::Result<()> {
         }
     }
     c.spawn().map(|_| ())
+}
+
+pub fn spawn_app() -> std::io::Result<()> {
+    spawn("vela-app", &[])
 }
 
 #[cfg(windows)]
@@ -54,7 +58,7 @@ pub fn connect() -> Result<TcpStream, String> {
     if let Some(s) = try_connect() {
         return Ok(s);
     }
-    spawn(&["hub"]).map_err(|e| format!("Vela could not start: {e}"))?;
+    spawn("vela", &["hub"]).map_err(|e| format!("Vela could not start: {e}"))?;
     let end = Instant::now() + Duration::from_secs(8);
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(40));

@@ -1,0 +1,5 @@
+<!doctype html><title>Books</title><h1>Books</h1><div id=l></div>
+<script>
+const w=['One','Two','Three','Four','Five'];
+l.innerHTML=Array.from({length:30},(_,i)=>`<article class=item><h3>Book ${i}</h3><p class="star-rating ${w[i%5]}"><i class="icon-star"></i><i class="icon-star"></i></p><button onclick="document.title='bought'">Add</button></article>`).join('')
+</script>

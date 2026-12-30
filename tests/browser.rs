@@ -216,6 +216,41 @@ fn frames_and_shadow() {
 }
 
 #[test]
+fn reading_scripts() {
+    let mut a = Agent::new("reading");
+    let page = a.open("list.html");
+    assert!(page.contains("star-rating Three"), "{page}");
+    let mut js = |code: &str| a.call("look", json!({"js": code}));
+    let (ok, t) = js("[...document.querySelectorAll('.item')].filter(e => e.querySelector('.Five')).map(e => e.querySelector('h3').innerText).join('|')");
+    assert!(ok && t.contains("Book 4|Book 9") && t.contains("<page-"), "{t}");
+    let (ok, t) = js("const n = document.querySelectorAll('.item').length; return {n}");
+    assert!(ok && t.contains("{\"n\":30}"), "{t}");
+    for bad in ["document.querySelector('button').click()", "document.title = 'x'", "fetch('/list.html')", "localStorage.setItem('a', 'b')", "location.href = '/form.html'", "document.body.remove()"] {
+        let (ok, t) = js(bad);
+        assert!(!ok && t.contains("only read"), "{bad}: {t}");
+    }
+    let (ok, t) = js("document.title");
+    assert!(ok && t.contains("Books"), "{t}");
+    let (ok, t) = js("nope.x");
+    assert!(!ok && t.contains("nope is not defined"), "{t}");
+}
+
+#[test]
+fn awkward_sites() {
+    let mut a = Agent::new("awkward");
+    let page = a.open("awkward.html");
+    assert!(page.matches("hover for more]").count() == 2 && !page.contains("Secret menu"), "{page}");
+    a.good(json!([{"do": "fill", "on": "Quantity", "text": "3"}]), "Quantity = \"3\"");
+    a.good(json!([{"do": "fill", "on": "Born", "text": "10 Dec 1995"}]), "Born = \"10 Dec 1995\"");
+    let e = page.split("[e").find(|l| l.contains("hover for more]")).unwrap().split(' ').next().unwrap();
+    a.good(json!([{"do": "hover", "on": format!("e{e}")}]), "Secret menu");
+    let (_, t) = a.act(json!([{"do": "fill", "on": "Born", "text": ""}]));
+    assert!(t.contains("went blank"), "{t}");
+    let page = a.open("late.html");
+    assert!(page.contains("Second try"), "{page}");
+}
+
+#[test]
 fn dialogs_tabs_and_files() {
     let mut a = Agent::new("shop");
     let t = a.open("shop.html");

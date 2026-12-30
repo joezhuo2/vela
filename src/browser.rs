@@ -472,6 +472,22 @@ impl Tab {
         unreachable!()
     }
 
+    pub fn read_only(&self, expr: &str) -> Result<Value, String> {
+        let w = self.world(&self.target)?;
+        let run = |e: String| {
+            self.cdp.call_for(&w.sid, "Runtime.evaluate", json!({"contextId": w.ctx, "expression": e, "returnByValue": true, "throwOnSideEffect": true, "timeout": 5000}), 10)
+        };
+        let mut r = run(expr.to_owned())?;
+        if r["exceptionDetails"]["exception"]["className"] == "SyntaxError" {
+            r = run(format!("(()=>{{{expr}}})()"))?;
+        }
+        match r["exceptionDetails"]["exception"]["description"].as_str() {
+            Some(e) if e.contains("side-effect") => Err("look can only read: js must not change the page, call fetch, or write to anything outside itself. Use act to change things".into()),
+            Some(e) => Err(format!("the js failed: {}", e.lines().next().unwrap_or(""))),
+            None => Ok(r["result"]["value"].clone()),
+        }
+    }
+
     pub fn js(&self, expr: &str) -> Result<Value, String> {
         self.js_in(&self.target, expr)
     }

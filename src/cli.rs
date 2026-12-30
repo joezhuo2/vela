@@ -5,6 +5,7 @@ const HELP: &str = "vela                          open the app
 vela open <url>               open a page and print it
 vela look [words]             print the page, or only matching lines
 vela look --text              print the reading text
+vela look --js <script>       run read-only JavaScript
 vela look --shot <file.jpg>   save a picture of the page
 vela click <ref>              also: check, uncheck, hover, double_click, right_click
 vela fill <ref> <text>        add --enter to submit
@@ -31,6 +32,7 @@ pub fn run(args: &[String]) -> i32 {
             "--isolated" => q["isolated"] = true.into(),
             "--new-tab" => q["new_tab"] = true.into(),
             "--text" => q["text"] = true.into(),
+            "--js" => q["js"] = it.next().cloned().unwrap_or_default().into(),
             "--enter" => enter = true,
             "--json" => raw = true,
             "--shot" => shot = Some(it.next().cloned().unwrap_or_else(|| "vela.jpg".into())),

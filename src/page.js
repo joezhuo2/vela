@@ -145,7 +145,41 @@
     return best;
   };
 
+  let rules = [], ruled = '';
+  const reveals = () => {
+    const sig = [...document.styleSheets].map(s => { try { return s.cssRules.length; } catch { return 0; } }).join();
+    if (sig !== ruled) {
+      ruled = sig; rules = [];
+      const read = list => {
+        for (const r of list) {
+          if (rules.length >= 200) return;
+          if (r.selectorText?.includes(':hover') && (r.style.visibility === 'visible' || (r.style.display && r.style.display !== 'none'))) {
+            for (const s of r.selectorText.split(/,(?![^(]*\))/)) {
+              const m = /^\s*(.*?):hover([^\s>+~]*)\s*([\s>+~])\s*([^:]+)$/.exec(s);
+              if (m && m[1]) rules.push([m[1].replace(/[\s>+~]$/, '$&*') + m[2], m[3].trim(), m[4]]);
+            }
+          } else if (r.cssRules?.length && !r.selectorText && (!r.media || matchMedia(r.media.mediaText).matches)) read(r.cssRules);
+        }
+      };
+      for (const s of document.styleSheets) try { if (!s.disabled) read(s.cssRules); } catch { }
+    }
+    const out = new Set();
+    for (const [host, how, rest] of rules) {
+      try {
+        for (const h of [...document.querySelectorAll(host)].slice(0, 60)) {
+          if (out.size >= 40) return out;
+          let t = null;
+          if (how === '+' || how === '~') { for (let n = h.nextElementSibling; n && !t; n = how === '~' && n.nextElementSibling) if (n.matches(rest)) t = n; }
+          else t = h.querySelector(how === '>' ? ':scope > ' + rest : rest);
+          if (t && !seen(t) && clean(t.textContent) && !out.has(h)) out.add(h);
+        }
+      } catch { }
+    }
+    return out;
+  };
+
   const walk = (root, o) => {
+    const more = o.refs ? reveals() : new Set();
     const lines = [], max = o.full ? 1e6 : 220;
     let cur = null;
     const flush = () => { if (cur && cur.p.some(x => x !== '|')) lines.push([cur.d, cur.p.join(' ').replace(/(\| )+\|/g, '|').replace(/^\| | \|$/g, ''), cur.v ? 1 : 0, 0]); cur = null; };
@@ -189,7 +223,8 @@
         const lab = tag === 'LABEL' && el.control, nest = !field && !lab && el.querySelector(FIELDS);
         const nm = nest ? cut(clean(el.getAttribute('aria-label') || el.querySelector('h1,h2,h3,h4')?.innerText), 60) : name(el);
         if (o.refs) {
-          const st = state(el), rec = els.get(again(el, role(el), nm));
+          const st = state(el); if (more.has(el)) st.push('hover for more');
+          const rec = els.get(again(el, role(el), nm));
           rec.r = role(el); rec.n = nm;
           put('[' + o.p + 'e' + id(el) + ' ' + role(el) + (nm ? ' ' + nm.replace(/[\[\]]/g, '') : '') + (st.length ? (st[0][0] === '=' ? ' ' : '; ') + st.join('; ') : '') + (ghost && !/^(INPUT|SELECT)$/.test(tag) ? '; shows on hover' : '') + ']', c.d, v);
         } else if (tag === 'A' && o.links) put('[' + nm + '](' + el.href + ')', c.d, v);
@@ -197,6 +232,11 @@
         if (nest) kids(el, k);
         if (block || box) flush();
         return;
+      }
+      if (more.has(el) && !hid && r.width > 0 && !c.in) {
+        const rec = els.get(again(el, role(el), ''));
+        rec.r = role(el); rec.n = '';
+        put('[' + o.p + 'e' + id(el) + ' hover for more]', c.d, v);
       }
       if (tag === 'IMG' || el.getAttribute('role') === 'img') {
         const a = clean(el.alt || el.getAttribute('aria-label'));
@@ -206,6 +246,14 @@
       if (tag === 'CANVAS' || tag === 'VIDEO') {
         if (r.width > 60 && o.refs) put(`[${o.p}e${id(el)} ${tag.toLowerCase()} ${Math.round(r.width)}x${Math.round(r.height)}]`, c.d, v);
         return;
+      }
+      if (o.refs || o.full) {
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (/\b(star-?s?|rating|stars)\b|rating/i.test(cls) && r.width > 8 && !ghost && !clean(el.innerText) && !el.querySelector(FIELDS) && !c.star) {
+          const word = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-rating') || cls;
+          put('(' + (/star|rating/i.test(word) ? '' : 'rating ') + cut(clean(word), 50) + ')', c.d, v);
+          k.star = true;
+        }
       }
       const h = /^H([1-6])$/.exec(tag)?.[1] || (el.getAttribute('role') === 'heading' && (el.getAttribute('aria-level') || 2));
       if (h) { flush(); put('#'.repeat(+h), c.d, v); kids(el, k); if (cur && cur.p.length === 1) cur = null; flush(); return; }

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FREEZE: Duration = Duration::from_secs(120);
 const FORGET: Duration = Duration::from_secs(1800);
+const LEFT: Duration = Duration::from_secs(120);
 const ANSWER: Duration = Duration::from_secs(1800);
 const PATIENCE: Duration = Duration::from_secs(45);
 
@@ -42,6 +43,7 @@ struct Data {
     slot: Option<Receiver<Res>>,
     asked_url: String,
     owner: u64,
+    left: Option<Instant>,
     closing: bool,
 }
 
@@ -246,9 +248,11 @@ impl Hub {
     fn gone(&self, conn: u64) {
         self.apps.lock().unwrap().retain(|a| a.id != conn);
         self.recast();
-        let mine: Vec<_> = self.sessions.lock().unwrap().values().filter(|s| s.isolated && s.d.lock().unwrap().owner == conn).cloned().collect();
-        for s in mine {
-            self.end(&s);
+        for s in self.sessions.lock().unwrap().values() {
+            let mut d = s.d.lock().unwrap();
+            if d.owner == conn {
+                d.left = Some(Instant::now());
+            }
         }
     }
 
@@ -289,7 +293,7 @@ impl Hub {
 
     fn need_app(&self) {
         if self.apps.lock().unwrap().is_empty() && std::env::var_os("VELA_NO_APP").is_none() {
-            let _ = crate::ipc::spawn(&["app"]);
+            let _ = crate::ipc::spawn_app();
         }
     }
 
@@ -408,6 +412,7 @@ impl Hub {
                         slot: None,
                         asked_url: String::new(),
                         owner: conn,
+                        left: None,
                         closing: false,
                     }),
                 })
@@ -536,6 +541,10 @@ impl Hub {
                 let n: Vec<_> = self.sessions.lock().unwrap().keys().cloned().collect();
                 return say(json!({"chrome_pid": b, "sessions": n, "hub_pid": std::process::id()}).to_string());
             }
+            "focus" => {
+                self.push(&json!({"ev": "focus"}), false);
+                return say("");
+            }
             "stop" => {
                 if let Some(b) = self.browser.lock().unwrap().take().filter(|b| b.alive()) {
                     b.quit();
@@ -551,7 +560,12 @@ impl Hub {
         }
         let Some(turn) = turn else { return Err(format!("Unknown command {cmd}.")) };
         let s = turn.s.clone();
-        let old = s.d.lock().unwrap().slot.take();
+        let old = {
+            let mut d = s.d.lock().unwrap();
+            d.left = None;
+            d.owner = if q["stays"] == true { conn } else { 0 };
+            d.slot.take()
+        };
         if let Some(rx) = old {
             return match rx.recv_timeout(if cmd == "user" { PATIENCE } else { Duration::ZERO }) {
                 Ok(r) if cmd == "user" => r,
@@ -773,6 +787,13 @@ impl Hub {
             let hint = if clip.is_none() { " Click a position with do:click_at, text:\"x,y\"." } else { "" };
             return Ok(Reply { ok: true, text: format!("{}x{}.{hint}", p.w, p.h), image: Some(p.b64) });
         }
+        if let Some(js) = q["js"].as_str().filter(|j| !j.is_empty()) {
+            let v = t.read_only(js)?;
+            let out = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+            let cut: String = out.chars().take(2 * crate::view::BUDGET).collect();
+            let more = if cut.len() < out.len() { "\nCut here; return less." } else { "" };
+            return say(crate::view::wrap(&self.tag, &cut) + more);
+        }
         let from = q["from"].as_u64().map(|n| n as usize);
         if let Some(o) = on {
             let (f, id) = self.find(&t, o, "", Duration::from_secs(3))?;
@@ -784,19 +805,19 @@ impl Hub {
                     out += &format!("\n{k}: {}", text(&i, k).chars().take(3000).collect::<String>());
                 }
             }
-            return say(format!("{out}\n{}", p.wrap(&self.tag, &p.lines.join("\n").chars().take(crate::view::BUDGET).collect::<String>())));
+            return say(format!("{out}\n{}", crate::view::wrap(&self.tag, &p.lines.join("\n").chars().take(crate::view::BUDGET).collect::<String>())));
         }
         if q["text"] == true {
             let p = self.snapshot(s, &t, json!({"full": true, "main": true, "refs": false}))?;
             return say(match q["find"].as_str() {
                 Some(f) => p.find(&self.tag, f),
-                None => p.show(&self.tag, Some(from.unwrap_or(0))),
+                None => p.show(&self.tag, Some(from.unwrap_or(0)), &[]),
             });
         }
         let p = self.snapshot(s, &t, json!({"all": q["all"] == true}))?;
         let body = match q["find"].as_str().filter(|f| !f.is_empty()) {
             Some(f) => p.find(&self.tag, f),
-            None => p.show(&self.tag, from),
+            None => p.show(&self.tag, from, &[]),
         };
         let extra = self.notices(s, &t, &p);
         let mut st = t.lock();
@@ -981,6 +1002,17 @@ impl Hub {
             st.shown == p.lines && st.shown_url == p.url
         };
         let mut p = self.snapshot(s, &t, json!({}));
+        if p.as_ref().is_ok_and(|p| p.lines.is_empty() && p.url.starts_with("http")) {
+            let _ = t.js("__v.change(3000)");
+            let _ = t.settle(Duration::from_secs(4));
+            p = self.snapshot(s, &t, json!({}));
+        }
+        if fresh && p.as_ref().is_ok_and(|p| p.lines.is_empty() && p.url.starts_with("http")) {
+            t.lock().loading = true;
+            let _ = t.call("Page.reload", json!({}));
+            let _ = t.settle(Duration::from_secs(10));
+            p = self.snapshot(s, &t, json!({}));
+        }
         let end = Instant::now() + Duration::from_millis(1300);
         while p.as_ref().is_ok_and(same) && Instant::now() < end {
             let _ = t.js(&format!("__v.change({})", end.saturating_duration_since(Instant::now()).as_millis()));
@@ -996,7 +1028,10 @@ impl Hub {
             let st = t.lock();
             (st.shown.clone(), st.shown_url.clone())
         };
-        out += &if fresh { p.show(&self.tag, None) } else { p.diff(&self.tag, &old, &old_url) };
+        if !fresh && p.lines.is_empty() && !old.is_empty() && p.url.starts_with("http") {
+            out += "The page went blank, so its own script probably crashed on the last step. Reload it and do that part another way.\n";
+        }
+        out += &if fresh { p.show(&self.tag, None, if safety::host(&p.url) == safety::host(&old_url) { &old } else { &[] }) } else { p.diff(&self.tag, &old, &old_url) };
         let mut st = t.lock();
         st.shown_url = p.url;
         st.shown = p.lines;
@@ -1162,7 +1197,7 @@ impl Hub {
                     if t.on(f, &format!("__v.focus({id})"))? != true {
                         return Err("the field did not take focus".into());
                     }
-                    if !text(&info(f, id)?, "value").is_empty() || val.is_empty() {
+                    if val.is_empty() || (!got.is_empty() && !text(&info(f, id)?, "value").is_empty()) {
                         t.press("Backspace")?;
                     }
                     t.type_text(&val, slow)?;
@@ -1233,7 +1268,8 @@ impl Hub {
                 };
                 let moved = t.on(f, &format!("__v.scroll({id},{dy})"))?;
                 done()?;
-                Ok(if moved == 0 { "already at the end, nothing scrolled".into() } else { String::new() })
+                let y = t.js("(e=>[Math.floor(e.scrollTop/innerHeight)+1,Math.ceil(e.scrollHeight/innerHeight)])(document.scrollingElement)")?;
+                Ok(if moved == 0 { "already at the end, nothing scrolled".into() } else if id == 0 { format!("now at screen {} of {}", y[0], y[1]) } else { String::new() })
             }
             "upload" => {
                 let (f, id) = target(on)?;
@@ -1386,18 +1422,19 @@ impl Hub {
             let mut soon = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
             let all: Vec<_> = self.sessions.lock().unwrap().values().cloned().collect();
             for s in &all {
-                let (used, skip, tab) = {
+                let (used, end, skip, tab) = {
                     let d = s.d.lock().unwrap();
-                    (d.used, d.busy || d.held.is_some(), d.tabs.get(d.active).cloned())
+                    let end = d.left.map_or(d.used + FORGET, |l| l + LEFT);
+                    (d.used, end, d.busy || d.held.is_some(), d.tabs.get(d.active).cloned())
                 };
                 if skip {
                     continue;
                 }
-                if now >= used + FORGET {
+                if now >= end {
                     self.end(s);
                     continue;
                 }
-                soon(used + FORGET);
+                soon(end);
                 if let Some(t) = tab.filter(|t| !t.lock().frozen) {
                     if now >= used + FREEZE {
                         t.freeze(true);
