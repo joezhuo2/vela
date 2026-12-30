@@ -47,6 +47,7 @@ pub struct TabState {
     pub frames: Vec<(String, usize, u64)>,
     pub gone: bool,
     pub crashed: bool,
+    pub pics: u64,
     pub frozen: bool,
     pub notes: Vec<String>,
     pub url: String,
@@ -325,8 +326,13 @@ impl Browser {
             }
             "Page.javascriptDialogClosed" => st.dialog = None,
             "Page.screencastFrame" => {
-                self.cdp.send(sid, "Page.screencastFrameAck", json!({"sessionId": p["sessionId"]}));
+                st.pics += 1;
                 drop(st);
+                let (cdp, sid, n) = (self.cdp.clone(), sid.to_owned(), p["sessionId"].clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(150));
+                    cdp.send(&sid, "Page.screencastFrameAck", json!({"sessionId": n}));
+                });
                 notify(Event::Frame(t.clone(), s(&p["data"])));
             }
             "Network.requestWillBeSent" => {
@@ -836,7 +842,7 @@ impl Tab {
 
     pub fn cast(&self, on: bool) {
         if on {
-            self.cdp.send(&self.sid, "Page.startScreencast", json!({"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900, "everyNthFrame": 2}));
+            self.cdp.send(&self.sid, "Page.startScreencast", json!({"format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900, "everyNthFrame": 1}));
         } else {
             self.cdp.send(&self.sid, "Page.stopScreencast", json!({}));
         }

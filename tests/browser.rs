@@ -267,6 +267,25 @@ fn any_target_and_repeats() {
 }
 
 #[test]
+fn live_picture_of_still_pages() {
+    let mut a = Agent::new("live");
+    a.open("list.html");
+    let (ok, t) = a.call("open", json!({"url": format!("http://localhost:{}/form.html", a.port), "session": "second"}));
+    assert!(ok, "{t}");
+    std::thread::sleep(Duration::from_millis(1200));
+    let mut app = a.app();
+    app.send(json!({"cmd": "view", "session": null}));
+    let st = app.until(|v| v["ev"] == "state");
+    let names: Vec<Value> = st["sessions"].as_array().unwrap().iter().map(|s| s["name"].clone()).collect();
+    assert_eq!(names.len(), 2);
+    for n in names.iter().chain(&names) {
+        app.send(json!({"cmd": "view", "session": n}));
+        let f = app.until(|v| v["ev"] == "frame" && v["session"] == *n);
+        assert!(f["data"].as_str().unwrap().len() > 2000);
+    }
+}
+
+#[test]
 fn dialogs_tabs_and_files() {
     let mut a = Agent::new("shop");
     let t = a.open("shop.html");

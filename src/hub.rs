@@ -716,6 +716,15 @@ impl Hub {
             }
             if let Some(t) = &want {
                 t.cast(true);
+                let (t, hub, was) = (t.clone(), self.arc(), t.lock().pics);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let still = t.lock().pics == was;
+                    if still && let Ok(p) = t.shot(None) {
+                        let name = hub.owner(&t).map(|s| s.name.clone());
+                        hub.push(&json!({"ev": "frame", "session": name, "data": p.b64}), true);
+                    }
+                });
             }
             *c = want;
         }
