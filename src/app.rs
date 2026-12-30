@@ -115,6 +115,7 @@ struct App {
     allow: String,
     error: Option<(String, Instant)>,
     asks: usize,
+    card: (Value, Instant),
     copied: Option<Instant>,
     ending: Option<(String, Instant)>,
     busy: Option<Instant>,
@@ -162,6 +163,7 @@ pub fn run() {
                 allow: s("allow"),
                 error: None,
                 asks: 0,
+                card: (Value::Null, Instant::now()),
                 copied: None,
                 ending: None,
                 busy: None,
@@ -182,6 +184,7 @@ fn style(ctx: &egui::Context, wide: bool) {
     egui_phosphor::add_to_fonts(&mut f, egui_phosphor::Variant::Regular);
     let p = f.families.get_mut(&FontFamily::Proportional).unwrap();
     p.insert(0, "inter".into());
+    f.families.insert(FontFamily::Name("icons".into()), vec!["phosphor".into()]);
     if wide && let Ok(b) = std::fs::read("C:/Windows/Fonts/msyh.ttc") {
         f.font_data.insert("wide".into(), Arc::new(FontData::from_owned(b)));
         f.families.get_mut(&FontFamily::Proportional).unwrap().push("wide".into());
@@ -217,7 +220,8 @@ fn fit(ui: &Ui, text: &str, size: f32, color: Color32, width: f32, rows: usize) 
 }
 
 fn put(ui: &Ui, at: Pos2, a: Align2, text: &str, size: f32, color: Color32) -> Rect {
-    ui.painter().text(at, a, text, font(size), color)
+    let glyph = text.chars().all(|c| ('\u{e000}'..'\u{f8ff}').contains(&c)) && !text.is_empty();
+    ui.painter().text(at, a, text, if glyph { FontId::new(size, FontFamily::Name("icons".into())) } else { font(size) }, color)
 }
 
 fn ring(ui: &Ui, r: &Response, round: u8) {
@@ -302,6 +306,11 @@ fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str) -> (Response, b
         rect.shrink2(vec2(S12, 0.0)),
         egui::TextEdit::singleline(text).id(id).frame(egui::Frame::NONE).font(font(13.0)).hint_text(egui::RichText::new(hint).color(FAINT)).vertical_align(egui::Align::Center).margin(egui::Margin::ZERO),
     );
+    r.widget_info(|| {
+        let mut i = WidgetInfo::text_edit(true, "", text.as_str(), hint);
+        i.label = Some(hint.into());
+        i
+    });
     let go = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     (r, go)
 }
@@ -456,7 +465,7 @@ impl App {
         }
         let plus = Rect::from_center_size(if narrow { head.center() } else { head.right_center() - vec2(BTN / 2.0, 0.0) }, Vec2::splat(BTN));
         if icon_at(ui, plus, icon::PLUS, "New session (Ctrl+T)", DIM).clicked() {
-            self.adding = !self.adding;
+            self.adding = self.settings || !self.adding;
             self.settings = false;
         }
         let foot = Rect::from_min_max(pos2(rect.left() + S8, rect.bottom() - S8 - 36.0), rect.right_bottom() - vec2(S8, S8));
@@ -555,7 +564,7 @@ impl App {
         let open = pick.is_some() || held.is_some();
         let t = ui.ctx().animate_bool_with_time(Id::new("card"), open, 0.18);
         if !open {
-            return t * 0.0;
+            return 0.0;
         }
         let tight = area.width() < 560.0;
         let (title, body) = pick.as_ref().map_or_else(
@@ -566,15 +575,27 @@ impl App {
             |a| {
                 let more = if asks.len() > 1 { format!(" (1 of {})", asks.len()) } else { String::new() };
                 let q = match text(a, "kind") {
-                    "purchase" => "Allow this purchase?",
-                    "send" => "Allow this to be sent?",
-                    "delete" => "Allow this to be deleted?",
-                    "password" => "Allow typing a password?",
-                    _ => "Allow this upload?",
+                    "purchase" => "Allow this purchase on",
+                    "send" => "Allow sending this on",
+                    "delete" => "Allow deleting this on",
+                    "password" => "Allow typing a password on",
+                    _ => "Allow this upload to",
                 };
-                (format!("{q}{more}"), format!("{} on {}, by {}", text(a, "text"), text(a, "site"), text(a, "session")))
+                let site = text(a, "site");
+                let n = site.chars().count();
+                let site = if n > 44 { format!("…{}", site.chars().skip(n - 43).collect::<String>()) } else { site.to_owned() };
+                (format!("{q} {site}?{more}"), text(a, "text").to_owned())
             },
         );
+        let id = pick.as_ref().map_or(Value::Null, |a| a["id"].clone());
+        if self.card.0 != id {
+            self.card = (id, Instant::now());
+        }
+        let guard = Duration::from_millis(600).saturating_sub(self.card.1.elapsed());
+        let settled = pick.is_none() || guard.is_zero();
+        if !settled {
+            ui.ctx().request_repaint_after(guard);
+        }
         let mut acts: Vec<(&str, Look)> = vec![];
         if let Some(a) = &pick {
             acts.push(("Deny", Look::Bad));
@@ -588,7 +609,7 @@ impl App {
         }
         let bw: f32 = acts.iter().map(|a| button_width(ui, a.0) + S8).sum::<f32>() - S8;
         let tw = area.width() - 2.0 * S16 - if tight { 0.0 } else { bw + S16 };
-        let gt = fit(ui, &title, 14.0, INK, tw, 1);
+        let gt = fit(ui, &title, 14.0, INK, tw, 2);
         let gb = fit(ui, &body, 13.0, DIM, tw, 3);
         let words = gt.size().y + S4 + gb.size().y;
         let h = 2.0 * S12 + if tight { words + S12 + BTN } else { words.max(BTN) };
@@ -610,7 +631,7 @@ impl App {
         let y = if tight { r.bottom() - S12 - BTN } else { r.center().y - BTN / 2.0 };
         for (name, look) in acts {
             let w = button_width(ui, name);
-            if button_at(ui, Rect::from_min_size(pos2(x, y), vec2(w, BTN)), name, look, self.online).clicked() {
+            if button_at(ui, Rect::from_min_size(pos2(x, y), vec2(w, BTN)), name, look, self.online && settled).clicked() {
                 let s = held.as_ref().map(|h| h["name"].clone());
                 match (name, &pick) {
                     ("Show window", _) => self.take(),
@@ -688,13 +709,13 @@ impl App {
         if view.height() < 40.0 {
             return;
         }
-        ui.painter().rect_filled(view, CornerRadius::same(ROUND), FRAME);
         if let Some((_, t)) = self.pic.as_ref().filter(|p| p.0 == self.session && s["live"] == true) {
             let sz = t.size_vec2();
             let k = (view.width() / sz.x).min(view.height() / sz.y);
             let r = Rect::from_center_size(pos2(view.center().x, view.top() + (sz.y * k / 2.0)), sz * k);
             egui::Image::new((t.id(), sz)).corner_radius(ROUND).paint_at(ui, r);
         } else {
+            ui.painter().rect_filled(view, CornerRadius::same(ROUND), FRAME);
             let (g, t) = if !self.online {
                 (icon::PLUGS, "Reconnecting…")
             } else if s["live"] == true {
