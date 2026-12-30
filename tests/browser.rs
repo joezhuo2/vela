@@ -1,0 +1,323 @@
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+fn serve() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut b = [0; 4096];
+                let n = s.read(&mut b).unwrap_or(0);
+                let q = String::from_utf8_lossy(&b[..n]).into_owned();
+                let path = q.split(' ').nth(1).unwrap_or("/").split('?').next().unwrap_or("").trim_start_matches('/').to_owned();
+                let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/site").join(&path);
+                let (code, body) = std::fs::read(&file).map_or((404, b"missing".to_vec()), |b| (200, b));
+                let kind = if path.ends_with(".html") { "text/html; charset=utf-8" } else { "text/csv" };
+                let _ = write!(s, "HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(&body);
+            });
+        }
+    });
+    port
+}
+
+struct Agent {
+    p: Child,
+    i: ChildStdin,
+    o: Receiver<String>,
+    home: PathBuf,
+    port: u16,
+    n: u64,
+}
+
+impl Agent {
+    fn new(name: &str) -> Self {
+        let home = std::env::temp_dir().join(format!("vela-test-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        Self::at(home, serve())
+    }
+
+    fn at(home: PathBuf, port: u16) -> Self {
+        let mut p = Command::new(env!("CARGO_BIN_EXE_vela"))
+            .arg("mcp")
+            .env("VELA_HOME", &home)
+            .env("VELA_NO_APP", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (i, out) = (p.stdin.take().unwrap(), p.stdout.take().unwrap());
+        let (tx, o) = channel();
+        std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
+        let mut a = Self { p, i, o, home, port, n: 0 };
+        let r = a.rpc("initialize", json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": "test"}}));
+        assert_eq!(r["result"]["serverInfo"]["name"], "vela");
+        a
+    }
+
+    fn send(&mut self, method: &str, params: Value) -> u64 {
+        self.n += 1;
+        writeln!(self.i, "{}", json!({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})).unwrap();
+        self.n
+    }
+
+    fn read(&mut self) -> Value {
+        serde_json::from_str(&self.o.recv_timeout(Duration::from_secs(40)).expect("no answer")).unwrap()
+    }
+
+    fn rpc(&mut self, method: &str, params: Value) -> Value {
+        self.send(method, params);
+        self.read()
+    }
+
+    fn call(&mut self, tool: &str, args: Value) -> (bool, String) {
+        let r = self.rpc("tools/call", json!({"name": tool, "arguments": args}));
+        let c = r["result"]["content"].as_array().unwrap();
+        (r["result"]["isError"] == false, c.last().unwrap()["text"].as_str().unwrap().to_owned())
+    }
+
+    fn open(&mut self, page: &str) -> String {
+        self.open_on("127.0.0.1", page)
+    }
+
+    fn open_on(&mut self, host: &str, page: &str) -> String {
+        let url = format!("http://{host}:{}/{page}", self.port);
+        let (ok, t) = self.call("open", json!({"url": url}));
+        assert!(ok, "{t}");
+        t
+    }
+
+    fn act(&mut self, steps: Value) -> (bool, String) {
+        self.call("act", json!({"steps": steps}))
+    }
+
+    fn good(&mut self, steps: Value, want: &str) -> String {
+        let (ok, t) = self.act(steps);
+        assert!(ok && t.contains(want), "wanted {want:?} in:\n{t}");
+        t
+    }
+
+    fn app(&self) -> App {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(self.home.join("hub.json")).unwrap()).unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", v["port"].as_u64().unwrap() as u16)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(s, "{}\n{}", v["token"].as_str().unwrap(), json!({"cmd": "watch"})).unwrap();
+        App { r: BufReader::new(s.try_clone().unwrap()), s }
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = Command::new(env!("CARGO_BIN_EXE_vela")).arg("stop").env("VELA_HOME", &self.home).output();
+        let _ = self.p.kill();
+        let _ = self.p.wait();
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(&self.home).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+}
+
+struct App {
+    r: BufReader<TcpStream>,
+    s: TcpStream,
+}
+
+impl App {
+    fn until(&mut self, f: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let mut l = String::new();
+            assert!(self.r.read_line(&mut l).unwrap() > 0);
+            let v = serde_json::from_str(&l).unwrap();
+            if f(&v) {
+                return v;
+            }
+        }
+    }
+
+    fn send(&mut self, v: Value) {
+        writeln!(self.s, "{v}").unwrap();
+    }
+
+    fn answer(&mut self, yes: bool, always: bool) -> Value {
+        let a = self.until(|v| v["asks"].as_array().is_some_and(|a| !a.is_empty()))["asks"][0].clone();
+        self.send(json!({"cmd": "answer", "ask": a["id"], "yes": yes, "always": always}));
+        self.until(|v| v["asks"].as_array().is_some_and(Vec::is_empty));
+        a
+    }
+}
+
+#[test]
+fn forms() {
+    let mut a = Agent::new("forms");
+    let t = a.open("form.html");
+    assert!(t.contains("[e3 textbox Full name; required]") && t.contains("radio Pro plan; unchecked") && !t.contains("Tiny hidden") && !t.contains("Screen reader only"), "{t}");
+    a.good(
+        json!([
+            {"do": "fill", "on": "e3", "text": "Ada Lovelace"},
+            {"do": "fill", "on": "Phone", "text": "4165551234"},
+            {"do": "select", "on": "Country", "text": "canada"},
+            {"do": "check", "on": "Pro plan"},
+            {"do": "check", "on": "I agree"},
+            {"do": "fill", "on": "Start", "text": "2026-02-03"},
+            {"do": "fill", "on": "Notes", "text": "a long note ".repeat(12).trim()},
+            {"do": "fill", "on": "Bio", "text": "Hi é there"},
+            {"do": "fill", "on": "Search city", "text": "par"},
+            {"do": "click", "on": "option \"Paris\""},
+            {"do": "click", "on": "Save profile"}
+        ]),
+        "\"name\":\"Ada Lovelace\",\"phone\":\"(416) 555-1234\",\"country\":\"ca\",\"plan\":\"pro\",\"terms\":\"on\",\"start\":\"2026-02-03\"",
+    );
+    a.good(json!([{"do": "fill", "on": "Full name", "text": "Bob"}, {"do": "uncheck", "on": "I agree"}]), "textbox Full name = \"Bob\"");
+    let (ok, t) = a.act(json!([{"do": "select", "on": "Country", "text": "Mars"}]));
+    assert!(!ok && t.contains("Canada | United States"), "{t}");
+    let (ok, t) = a.act(json!([{"do": "fill", "on": "Password", "text": "hunter2"}]));
+    assert!(ok && !t.contains("hunter2"), "{t}");
+    let log = std::fs::read_dir(a.home.join("logs")).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap()).collect::<String>();
+    assert!(log.contains("Ada Lovelace") && !log.contains("hunter2"));
+}
+
+#[test]
+fn moving_covered_and_redrawn() {
+    let mut a = Agent::new("hard");
+    a.open("hard.html");
+    let (ok, t) = a.act(json!([{"do": "click", "on": "Start job"}]));
+    assert!(!ok && t.contains("covered by") && t.contains("cookies"), "{t}");
+    a.good(json!([{"do": "click", "on": "Accept all"}, {"do": "click", "on": "Start job"}, {"do": "click", "on": "Moving"}]), "Started moved");
+    a.good(json!([{"do": "click", "on": "Later"}, {"do": "click", "on": "Add 2"}, {"do": "click", "on": "Add 3"}]), "count 5");
+    a.good(json!([{"do": "click", "on": "Open 3"}]), "opened 3");
+    a.good(json!([{"do": "click", "on": "Bottom button"}]), "Bottom");
+    a.good(json!([{"do": "click", "on": "Slow"}]), "Slow done");
+    std::thread::sleep(Duration::from_millis(900));
+    a.good(json!([{"do": "click", "on": "e4"}]), "count 6");
+}
+
+#[test]
+fn frames_and_shadow() {
+    let mut a = Agent::new("frames");
+    a.open("frames.html");
+    let t = a.good(
+        json!([{"do": "fill", "on": "Code", "text": "x9"}, {"do": "click", "on": "Check code"}, {"do": "click", "on": "Deep"}, {"do": "click", "on": "Shadow button"}]),
+        "Shadow clicked",
+    );
+    assert!(t.contains("Code is x9") && t.contains("Deep done"), "{t}");
+    let (_, t) = a.call("look", json!({"find": "check code"}));
+    let r = t.split('[').nth(1).unwrap().split(' ').next().unwrap().to_owned();
+    assert!(r.starts_with('f'), "{t}");
+    a.good(json!([{"do": "fill", "on": "Code", "text": "z1"}, {"do": "click", "on": r}]), "Code is z1");
+}
+
+#[test]
+fn dialogs_tabs_and_files() {
+    let mut a = Agent::new("shop");
+    let t = a.open("shop.html");
+    assert!(t.contains("Warning: this page has text") && t.contains("Red mug | $12 | [e1 button Add to cart]"), "{t}");
+    let (ok, t) = a.act(json!([{"do": "click", "on": "Add to cart"}]));
+    assert!(!ok && t.contains("2 things match"), "{t}");
+    a.good(json!([{"do": "click", "on": "Open dialog"}]), "A dialog is open");
+    a.good(json!([{"do": "click", "on": "Medium"}]), "Size M");
+    a.good(json!([{"do": "click", "on": "Greet"}]), "Hello there");
+    a.good(json!([{"do": "click", "on": "Clean up"}]), "confirm dialog: \"Delete everything?\"");
+    a.good(json!([{"do": "dialog", "text": "dismiss"}]), "Kept");
+    a.good(json!([{"do": "click", "on": "Clean up"}, {"do": "dialog", "text": "accept"}]), "Deleted");
+    a.good(json!([{"do": "click", "on": "Get file"}, {"do": "wait", "text": "1"}]), "data.csv finished");
+    let f = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    a.good(json!([{"do": "upload", "on": "Resume", "text": f}]), "Cargo.toml");
+    a.good(json!([{"do": "click", "on": "Open form in new tab"}]), "Sign up");
+    let (_, t) = a.call("tabs", json!({}));
+    assert!(t.contains("2* Form"), "{t}");
+    let (_, t) = a.call("tabs", json!({"close": 2}));
+    assert!(t.contains("1* Shop") && !t.contains("Form"), "{t}");
+    let r = a.rpc("tools/call", json!({"name": "look", "arguments": {"screenshot": true}}));
+    assert!(r["result"]["content"][0]["data"].as_str().unwrap().len() > 5000);
+}
+
+#[test]
+fn approvals_and_takeover() {
+    let mut a = Agent::new("safe");
+    a.open_on("shop.localhost", "shop.html");
+    let mut app = a.app();
+    let ask = |a: &mut Agent, on: &str| a.send("tools/call", json!({"name": "act", "arguments": {"steps": [{"do": "click", "on": on}]}}));
+    ask(&mut a, "Buy now");
+    let q = app.answer(false, false);
+    assert!(q["kind"] == "purchase" && q["site"] == "shop.localhost", "{q}");
+    let r = a.read()["result"].clone();
+    assert!(r["isError"] == true && r.to_string().contains("said no") && !r.to_string().contains("Order placed"), "{r}");
+    ask(&mut a, "Buy now");
+    app.answer(true, true);
+    assert!(a.read().to_string().contains("Order placed"));
+    ask(&mut a, "Buy now");
+    app.answer(false, false);
+    a.read();
+    ask(&mut a, "Send");
+    app.answer(true, true);
+    assert!(a.read().to_string().contains("Message sent"));
+    a.good(json!([{"do": "click", "on": "Send"}]), "");
+    a.send("tools/call", json!({"name": "act", "arguments": {"steps": [{"do": "dialog"}, {"do": "wait"}]}}));
+    assert!(a.read().to_string().contains("no dialog is open"));
+
+    let id = a.send("tools/call", json!({"name": "user", "arguments": {"ask": "Sign in"}}));
+    let v = app.until(|v| v["sessions"][0]["held"] == "Sign in");
+    let name = v["sessions"][0]["name"].clone();
+    app.send(json!({"cmd": "release", "session": name}));
+    let r = a.read();
+    assert!(r["id"] == id && r.to_string().contains("gave control back"), "{r}");
+
+    a.good(json!([{"do": "open", "text": format!("127.0.0.1:{}/frames.html", a.port)}, {"do": "wait", "text": "Inside frame"}]), "Outer");
+    app.send(json!({"cmd": "settings", "settings": {"block": ["other.localhost"]}}));
+    app.until(|v| v["settings"]["block"][0] == "other.localhost");
+    let (ok, t) = a.call("open", json!({"url": format!("http://x.other.localhost:{}/form.html", a.port)}));
+    assert!(!ok && t.contains("blocked list"), "{t}");
+    let (ok, _) = a.call("open", json!({"url": "file:///C:/Windows/win.ini"}));
+    assert!(!ok);
+}
+
+#[test]
+fn sessions_flows_and_restart() {
+    let mut a = Agent::new("flow");
+    let url = |p: u16, f: &str| format!("http://127.0.0.1:{p}/{f}");
+    let port = a.port;
+    let (ok, t) = a.call("open", json!({"url": url(port, "form.html"), "session": "one"}));
+    assert!(ok, "{t}");
+    let (ok, t) = a.call("open", json!({"url": url(port, "shop.html"), "session": "two", "isolated": true}));
+    assert!(ok, "{t}");
+    for (i, s) in ["one", "two", "one", "two"].iter().enumerate() {
+        let on = if *s == "one" { "Full name" } else { "Message" };
+        a.send("tools/call", json!({"name": "act", "arguments": {"session": s, "steps": [{"do": "fill", "on": on, "text": format!("text {i}")}]}}));
+    }
+    let all = (0..4).map(|_| a.read().to_string()).collect::<String>();
+    assert!(!all.contains("isError\":true"), "{all}");
+    let (_, one) = a.call("look", json!({"session": "one"}));
+    let (_, two) = a.call("look", json!({"session": "two"}));
+    assert!(one.contains("Full name = \"text ") && two.contains("Message = \"text "), "{one}\n{two}");
+
+    let (ok, t) = a.call("flow", json!({"session": "one", "save": "Sign Up", "params": {"who": "text 2"}}));
+    assert!(ok, "{t}");
+    let (ok, t) = a.call("flow", json!({"session": "three", "run": "sign up"}));
+    assert!(!ok && t.contains("needs params: who"), "{t}");
+    let (ok, t) = a.call("flow", json!({"session": "three", "run": "sign up", "params": {"who": "Zoe"}}));
+    assert!(ok && t.contains("Ran sign-up") && t.contains("Full name = \"Zoe\""), "{t}");
+
+    let hub: Value = serde_json::from_str(&a.call("tabs", json!({"session": "one"})).1).unwrap_or(Value::Null);
+    assert!(hub.is_null());
+    let out = Command::new(env!("CARGO_BIN_EXE_vela")).arg("status").env("VELA_HOME", &a.home).output().unwrap();
+    let st: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let pid = st["chrome_pid"].to_string();
+    Command::new("taskkill").args(["/F", "/PID", &pid]).output().unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let (ok, t) = a.call("look", json!({"session": "one"}));
+    assert!(ok && t.contains("opened again") && t.contains("Sign up"), "{t}");
+    let hub = st["hub_pid"].to_string();
+    Command::new("taskkill").args(["/F", "/PID", &hub]).output().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let (ok, t) = a.call("open", json!({"url": url(port, "shop.html"), "session": "one"}));
+    assert!(ok || a.call("open", json!({"url": url(port, "shop.html"), "session": "one"})).0, "{t}");
+}

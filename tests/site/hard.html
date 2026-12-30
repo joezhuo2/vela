@@ -1,0 +1,7 @@
+<!doctype html><title>Hard</title><style>#ck{position:fixed;inset:0;background:#0008;display:flex;align-items:end}#ck div{background:#fff;width:100%;padding:20px}.row .del{opacity:0}.row:hover .del{opacity:1}@keyframes m{from{margin-left:0}to{margin-left:300px}}#mv{animation:m .6s linear}</style>
+<h1>Tasks</h1><button id=go onclick="out.textContent='Started'">Start job</button><button id=mv onclick="out.textContent+=' moved'">Moving</button>
+<button id=late disabled>Later</button><div id=list></div><p id=out></p><div style="height:3000px"></div><button onclick="out.textContent='Bottom'">Bottom button</button>
+<button onclick="setTimeout(()=>{out.textContent='Slow done'},900);fetch('slow').finally(()=>{})">Slow</button>
+<button onclick="void 0">Does nothing</button>
+<div id=ck><div>We use cookies <button onclick="ck.remove()">Accept all</button></div></div>
+<script>let n=0;function draw(){list.innerHTML=[1,2,3].map(i=>`<div class=row>Item ${i} <button onclick="n+=${i};draw();out.textContent='count '+n">Add ${i}</button> <button class=del onclick="out.textContent='opened ${i}'">Open ${i}</button></div>`).join('')}draw();setInterval(draw,700);setTimeout(()=>{late.disabled=false},500)</script>

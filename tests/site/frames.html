@@ -1,0 +1,3 @@
+<!doctype html><title>Frames</title><h1>Outer</h1><iframe id=a title="Pay widget" width=500 height=220 style="margin-top:900px;border:7px solid"></iframe>
+<div id=host></div><script>a.src='http://other.localhost:'+location.port+'/inner.html';
+const r=host.attachShadow({mode:'open'});r.innerHTML='<style>button{color:red}</style><slot></slot><button id=b>Shadow button</button><p></p>';r.querySelector('#b').onclick=()=>r.querySelector('p').textContent='Shadow clicked'</script>

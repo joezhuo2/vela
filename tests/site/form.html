@@ -1,0 +1,13 @@
+<!doctype html><title>Form</title><style>.hid{position:absolute;opacity:0;width:0;height:0}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style>
+<nav><a href="shop.html">Shop</a> <a href="#x">Help</a></nav><main><h1>Sign up</h1><p class=sr>Screen reader only</p><p style="font-size:0">Tiny hidden text</p>
+<form onsubmit="event.preventDefault();out.textContent='Saved '+JSON.stringify(Object.fromEntries(new FormData(this)))">
+<label>Full name <input name=name required></label>
+<label for=ph>Phone</label><input id=ph name=phone oninput="let d=this.value.replace(/\D/g,'');this.value=d.length>6?'('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6,10):d">
+<label for=c>Country</label><select id=c name=country><option value="">Pick one</option><option value=ca>Canada</option><option value=us>United States</option></select>
+<label><input type=radio name=plan value=free class=hid checked>Free plan</label><label style="cursor:pointer"><input type=radio name=plan value=pro style="display:none">Pro plan</label>
+<label><input type=checkbox name=terms> I agree to the terms</label>
+<label>Start <input type=date name=start></label><label>Notes <textarea name=notes></textarea></label>
+<input type=password name=pw aria-label="Password"><button>Save profile</button></form>
+<div id=ed contenteditable=true aria-label="Bio" style="min-height:20px;border:1px solid"></div>
+<input id=ac placeholder="Search city" autocomplete=off><ul id=sg></ul><pre id=out></pre></main>
+<script>ac.onkeydown=()=>setTimeout(()=>{sg.innerHTML=['Paris','Parma','Perth'].filter(x=>ac.value&&x.toLowerCase().startsWith(ac.value.toLowerCase())).map(x=>`<li role=option onclick="ac.value='${x}';sg.innerHTML='';out.textContent='City ${x}'">${x}</li>`).join('')},120)</script>
