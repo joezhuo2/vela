@@ -363,7 +363,6 @@ fn sessions_flows_and_restart() {
     let st: Value = serde_json::from_slice(&out.stdout).unwrap();
     let pid = st["chrome_pid"].to_string();
     Command::new("taskkill").args(["/F", "/PID", &pid]).output().unwrap();
-    std::thread::sleep(Duration::from_millis(600));
     let (ok, t) = a.call("look", json!({"session": "one"}));
     assert!(ok && t.contains("opened again") && t.contains("Sign up"), "{t}");
     let hub = st["hub_pid"].to_string();

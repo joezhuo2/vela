@@ -594,7 +594,13 @@ impl Hub {
                 d.used = Instant::now();
             }
             hub.publish();
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hub.job(&s2, &q2))).unwrap_or_else(|_| Err("Vela hit an internal error on this step.".into()));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match hub.job(&s2, &q2) {
+                Err(e) if e.contains(crate::cdp::CLOSED) && matches!(text(&q2, "cmd"), "look" | "open") => {
+                    std::thread::sleep(Duration::from_millis(700));
+                    hub.job(&s2, &q2)
+                }
+                r => r,
+            })).unwrap_or_else(|_| Err("Vela hit an internal error on this step.".into()));
             {
                 let mut d = s2.d.lock().unwrap();
                 d.busy = false;
@@ -1508,15 +1514,25 @@ impl Hub {
                     }
                 }
             }
-            if conns == 0 && self.sessions.lock().unwrap().is_empty() {
+            let none = self.sessions.lock().unwrap().is_empty();
+            let unused = all.iter().all(|s| {
+                let d = s.d.lock().unwrap();
+                d.tabs.is_empty() && !d.busy && d.held.is_none()
+            });
+            if (conns == 0 && none) || (unused && self.browser.lock().unwrap().is_some()) {
                 let at = *idle.get_or_insert(now) + Duration::from_secs(20);
                 if now >= at {
-                    if let Some(b) = self.browser.lock().unwrap().take().filter(|b| b.alive()) {
+                    let old = self.browser.lock().unwrap().take();
+                    if let Some(b) = old.filter(|b| b.alive()) {
                         b.quit();
                     }
-                    std::process::exit(0);
+                    if conns == 0 && none {
+                        std::process::exit(0);
+                    }
+                    self.publish();
+                } else {
+                    soon(at);
                 }
-                soon(at);
             } else {
                 idle = None;
             }
