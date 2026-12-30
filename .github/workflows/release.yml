@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -q "^version = \"${TAG#v}\"" Cargo.toml
+      - run: cargo test --lib --locked
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          name="vela-${TAG#v}-windows-x64"
+          mkdir "$name"
+          cp target/release/vela.exe target/release/vela-app.exe LICENSE README.md "$name/"
+          cp assets/fonts/OFL-Inter.txt "$name/"
+          7z a "$name.zip" "$name"
+          sha256sum "$name.zip" > SHA256SUMS.txt
+          awk -v v="## [${TAG#v}]" 'index($0, v) == 1 { p = 1; next } /^## \[/ { p = 0 } p' CHANGELOG.md > notes.md
+          printf '\n[Full changelog](https://github.com/%s/blob/%s/CHANGELOG.md)\n' "$GITHUB_REPOSITORY" "$TAG" >> notes.md
+      - run: gh release create "$TAG" "vela-${TAG#v}-windows-x64.zip" SHA256SUMS.txt --title "$TAG" --notes-file notes.md --verify-tag
