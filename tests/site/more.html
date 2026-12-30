@@ -1,0 +1,8 @@
+<!doctype html><title>More</title><style>#box{width:90px;height:40px;background:#9cf;position:relative}#hole{width:160px;height:80px;background:#eee}</style>
+<div id=box class=ui-draggable>Drag me</div><div id=hole>Drop here</div><p id=said>pay rent</p><p id=out>-</p>
+<div id=stars><i class="fa fa-star"></i><i class="fa fa-star"></i><i class="fa fa-star-o"></i></div><style>.fa{display:inline-block;width:12px;height:12px}</style>
+<ul id=l></ul><button id=m>More</button><div style="height:1200px"></div><div id=feed></div>
+<script>let d=0;box.onmousedown=()=>d=1;onmouseup=e=>{if(d&&hole.contains(document.elementFromPoint(e.clientX,e.clientY)))hole.textContent='Dropped!';d=0};
+said.ondblclick=()=>out.textContent='editing';said.oncontextmenu=e=>{e.preventDefault();out.textContent='menu'};
+let n=0;m.onclick=()=>{m.disabled=true;setTimeout(()=>{for(let i=0;i<3;i++)l.append(Object.assign(document.createElement('li'),{textContent:'Row '+ ++n}));m.disabled=false;if(n>=21)m.style.display='none'},120)};
+let k=0;addEventListener('scroll',()=>{if(k<5&&innerHeight+scrollY>document.body.scrollHeight-40){k++;setTimeout(()=>feed.insertAdjacentHTML('beforeend','<div style="height:900px">Post '+k+'</div>'),150)}})</script>

@@ -30,9 +30,9 @@ pub fn tools() -> Value {
         tool("act", "Use the page. Returns what changed.", json!({
             "steps": {"type": "array", "items": {"type": "object", "properties": {
                 "do": {"type": "string", "enum": ["click", "fill", "select", "check", "uncheck", "press", "hover", "scroll", "wait", "open", "back", "forward", "reload", "upload", "drag", "dialog", "double_click", "right_click", "click_at"]},
-                "on": {"type": "string", "description": "Ref like e12, or role and name like button \"Save\" for something that will appear"},
-                "text": {"type": "string", "description": "fill: text. select: option. press: key, like Enter or Control+A. scroll: down, up, top, bottom. wait: text to wait for, or seconds. upload: file path. dialog: accept or dismiss. click_at: x,y"},
-                "to": {"type": "string", "description": "fill: enter to submit after. drag: target ref. wait: gone"}
+                "on": {"type": "string", "description": "Ref like e12; or role and name like button \"Save\" (also for something that will appear), exact visible text, a CSS selector like #box, or a position like 300,120"},
+                "text": {"type": "string", "description": "fill: text. select: option. press: key, like Enter or Control+A. scroll: down, up, top, bottom, or end to load an endless list. wait: text to wait for, or seconds. upload: file path. dialog: accept or dismiss. click_at: x,y"},
+                "to": {"type": "string", "description": "fill: enter to submit after. drag: where to. wait: gone. click: gone to keep clicking until it disappears, like Load more"}
             }, "required": ["do"]}}
         }), json!(["steps"])),
         tool("look", "Read the current page again, or part of it. With no arguments: the page from the current scroll position.", json!({

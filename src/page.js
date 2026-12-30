@@ -35,6 +35,12 @@
     for (const [i, e] of els) if (!e.w.deref()?.isConnected) els.delete(i);
   };
 
+  const grabs = (el, cur) => {
+    if (el.draggable && el.tagName !== 'IMG' && el.tagName !== 'A') return true;
+    if (/(^|\s)(ui-draggable|ui-sortable-handle|draggable)(\s|$)/.test(typeof el.className === 'string' ? el.className : '')) return true;
+    return /^(grab|move|all-scroll)$/.test(cur) && !!el.parentElement && getComputedStyle(el.parentElement).cursor !== cur;
+  };
+
   const role = el => {
     const r = (el.getAttribute('role') || '').split(' ')[0];
     if (ROLES.has(r)) return r;
@@ -54,7 +60,7 @@
         return t;
       }
     }
-    return editable(el) ? 'textbox' : 'clickable';
+    return editable(el) ? 'textbox' : grabs(el, getComputedStyle(el).cursor) ? 'draggable' : 'clickable';
   };
 
   const own = el => {
@@ -103,6 +109,7 @@
     if (ROLES.has((el.getAttribute('role') || '').split(' ')[0])) return true;
     if (editable(el) || el.hasAttribute('onclick')) return true;
     if (cs.cursor === 'pointer' && !ptr && el !== document.body) return true;
+    if (grabs(el, cs.cursor)) return true;
     return el.hasAttribute('tabindex') && el.tabIndex >= 0 && cs.cursor === 'pointer';
   };
 
@@ -182,7 +189,15 @@
     const more = o.refs ? reveals() : new Set();
     const lines = [], max = o.full ? 1e6 : 220;
     let cur = null;
-    const flush = () => { if (cur && cur.p.some(x => x !== '|')) lines.push([cur.d, cur.p.join(' ').replace(/(\| )+\|/g, '|').replace(/^\| | \|$/g, ''), cur.v ? 1 : 0, 0]); cur = null; };
+    const once = p => {
+      const out = [];
+      for (let i = 0, n; i < p.length; i += n) {
+        for (n = 1; p[i][0] === '(' && p[i + n] === p[i];) n++;
+        out.push(p[i] + (n > 1 ? ' x' + n : ''));
+      }
+      return out;
+    };
+    const flush = () => { if (cur && cur.p.some(x => x !== '|')) lines.push([cur.d, once(cur.p).join(' ').replace(/(\| )+\|/g, '|').replace(/^\| | \|$/g, ''), cur.v ? 1 : 0, 0]); cur = null; };
     const put = (s, d, v) => { if (!cur) cur = { d, p: [], v: false }; cur.p.push(s); cur.v ||= v; };
     const inView = r => r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
     const kids = (el, c) => {
@@ -250,7 +265,7 @@
       if (o.refs || o.full) {
         const cls = typeof el.className === 'string' ? el.className : '';
         if (/\b(star-?s?|rating|stars)\b|rating/i.test(cls) && r.width > 8 && !ghost && !clean(el.innerText) && !el.querySelector(FIELDS) && !c.star) {
-          const word = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-rating') || cls;
+          const word = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('data-rating') || cls.split(/\s+/).filter((t, _, l) => !l.some(u => u.startsWith(t + '-'))).join(' ');
           put('(' + (/star|rating/i.test(word) ? '' : 'rating ') + cut(clean(word), 50) + ')', c.d, v);
           k.star = true;
         }
@@ -320,6 +335,19 @@
     return out;
   };
 
+  const plain = want => {
+    const out = [];
+    const rec = n => {
+      if (SKIP.has(n.tagName) || !clean(n.textContent).toLowerCase().includes(want)) return false;
+      let hit = false;
+      for (const k of n.children) if (rec(k)) hit = true;
+      if (!hit && clean(n.innerText).toLowerCase() === want && seen(n) && n.getBoundingClientRect().width > 0) out.push(n), hit = true;
+      return hit;
+    };
+    rec(modal() || document.body);
+    return out;
+  };
+
   const locate = (r, nm, css) => {
     const want = nm.toLowerCase(), list = all().filter(e => !r || role(e) === r);
     const names = list.map(e => name(e).toLowerCase());
@@ -327,6 +355,8 @@
     if (!hit.length && want) hit = list.filter((_, i) => names[i].startsWith(want));
     if (!hit.length && want.length > 2) hit = list.filter((_, i) => names[i].includes(want));
     if (hit.length > 1) hit = hit.filter(e => !hit.some(x => x !== e && e.contains(x)));
+    if (!hit.length && !r && /^[#.\[]|^[a-z]+[#.\[]|\s>\s/i.test(nm)) try { hit = [...document.querySelectorAll(nm)].filter(seen); } catch { }
+    if (!hit.length && want && !ROLES.has(r)) hit = plain(want);
     if (hit.length !== 1 && css) {
       try { const c = document.querySelectorAll(css); if (c.length === 1 && (!hit.length ? !want : hit.includes(c[0]))) hit = [c[0]]; } catch { }
     }
@@ -506,6 +536,8 @@
   const off = i => { const el = get(i); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left + el.clientLeft, r.top + el.clientTop]; };
   const over = (i, x, y) => { const el = get(i), h = deep(x, y); return !h || !el || under(el, h) ? null : (h.getAttribute('role') || h.tagName.toLowerCase()) + ' "' + cut(name(h), 60) + '"'; };
   const see = i => { const el = get(i); if (el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ block: 'nearest', behavior: 'instant' }); } };
+  const ready = i => { const el = get(i); return !!el && seen(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true'; };
+  const size = () => document.body.innerText.length + ':' + document.scrollingElement.scrollHeight;
   const scroll = (i, dy) => {
     let el = i ? get(i) : null;
     while (el && !(el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
@@ -514,5 +546,5 @@
     return Math.round(el.scrollTop - b);
   };
 
-  globalThis.__v = { id, snap, locate, info, point, focus, set, pick, quiet, enter, has, box, off, over, see, scroll, at, node: get, signals, change, idle, arm, missed };
+  globalThis.__v = { id, snap, locate, info, point, focus, set, pick, quiet, enter, has, box, off, over, see, scroll, ready, size, at, node: get, signals, change, idle, arm, missed };
 })()

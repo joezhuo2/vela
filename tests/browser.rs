@@ -251,6 +251,22 @@ fn awkward_sites() {
 }
 
 #[test]
+fn any_target_and_repeats() {
+    let mut a = Agent::new("targets");
+    let page = a.open("more.html");
+    assert!(page.contains("draggable Drag me]") && page.contains("(fa-star) x2 (fa-star-o)"), "{page}");
+    a.good(json!([{"do": "double_click", "on": "pay rent"}]), "editing");
+    a.good(json!([{"do": "right_click", "on": "#said"}]), "menu");
+    a.good(json!([{"do": "drag", "on": "draggable \"Drag me\"", "to": "Drop here"}]), "Dropped!");
+    a.good(json!([{"do": "click", "on": "More", "to": "gone"}]), "clicked 7 times until it was gone");
+    a.good(json!([{"do": "scroll", "text": "end"}]), "nothing more loads");
+    let (_, t) = a.call("look", json!({"js": "l.children.length + ' rows, ' + feed.children.length + ' posts'"}));
+    assert!(t.contains("21 rows, 5 posts"), "{t}");
+    let (ok, t) = a.act(json!([{"do": "click", "on": "button \"pay rent\""}]));
+    assert!(!ok, "{t}");
+}
+
+#[test]
 fn dialogs_tabs_and_files() {
     let mut a = Agent::new("shop");
     let t = a.open("shop.html");

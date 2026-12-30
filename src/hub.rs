@@ -147,6 +147,11 @@ pub fn parse_name(s: &str) -> (String, String) {
     (String::new(), s.trim_matches('"').to_owned())
 }
 
+fn spot(s: &str) -> Option<(f64, f64)> {
+    let (x, y) = s.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
 fn alnum(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
@@ -1102,6 +1107,45 @@ impl Hub {
             r => r,
         };
         match act {
+            "click" if step["to"] == "gone" => {
+                let (f, id) = target(on)?;
+                let mut one = step.clone();
+                one["to"] = Value::Null;
+                let ready = || t.on(f, &format!("__v.ready({id})")).is_ok_and(|r| r == true);
+                let size = || t.on(f, "__v.size()").unwrap_or_default();
+                let mut n = 0;
+                loop {
+                    let was = size();
+                    self.step(s, &one, rec)?;
+                    n += 1;
+                    let end = Instant::now() + Duration::from_millis(2500);
+                    while (size() == was || !ready()) && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(60));
+                    }
+                    if !ready() {
+                        return Ok(format!("clicked {n} times until it was gone"));
+                    }
+                    if size() == was {
+                        return Ok(format!("clicked {n} times; the last click changed nothing"));
+                    }
+                    if n == 60 {
+                        return Ok("clicked 60 times and it is still there; send it again to go on".into());
+                    }
+                }
+            }
+            "click" | "double_click" | "right_click" | "hover" if spot(on).is_some() => {
+                let (x, y) = spot(on).unwrap_or_default();
+                let i = t.js(&format!("__v.at({x},{y})"))?;
+                if act == "hover" {
+                    t.move_to(x, y, "none")?;
+                    std::thread::sleep(Duration::from_millis(150));
+                } else {
+                    gate(&i)?;
+                    press(x, y, if act == "right_click" { "right" } else { "left" }, if act == "double_click" { 2 } else { 1 })?;
+                }
+                done()?;
+                Ok(format!("at that position: {} \"{}\"", text(&i, "role"), text(&i, "name").chars().take(60).collect::<String>()))
+            }
             "click" | "double_click" | "right_click" | "check" | "uncheck" => {
                 let (f, id) = target(on)?;
                 let i = info(f, id)?;
@@ -1151,15 +1195,21 @@ impl Hub {
                 done().map(|()| String::new())
             }
             "drag" => {
-                let (f, id) = target(on)?;
-                let (g, to) = self.find(&t, text(step, "to"), "", Duration::from_secs(3))?;
-                describe(f, &info(f, id)?);
-                let i = info(g, to)?;
-                rec["to"] = format!("{} \"{}\"", text(&i, "role"), text(&i, "name")).into();
-                let b = t.point(g, to)?;
-                let a = t.point(f, id)?;
-                let b2 = t.point(g, to).unwrap_or(b);
-                let a = if b2 == b { a } else { t.point(f, id)? };
+                let from = if spot(on).is_some() { None } else { Some(target(on)?) };
+                let goal = text(step, "to");
+                let to = if spot(goal).is_some() { None } else { Some(self.find(&t, goal, "", Duration::from_secs(3))?) };
+                if let Some((f, id)) = from {
+                    describe(f, &info(f, id)?);
+                }
+                if let Some((g, id)) = to {
+                    let i = info(g, id)?;
+                    rec["to"] = format!("{} \"{}\"", text(&i, "role"), text(&i, "name")).into();
+                }
+                let at = |r: Option<(usize, u64)>, p: &str| r.map_or_else(|| spot(p).ok_or_else(String::new), |(f, id)| t.point(f, id));
+                let b = at(to, goal)?;
+                let a = at(from, on)?;
+                let b2 = at(to, goal).unwrap_or(b);
+                let a = if b2 == b { a } else { at(from, on)? };
                 t.drag(a, b2)?;
                 done().map(|()| String::new())
             }
@@ -1259,12 +1309,27 @@ impl Hub {
             }
             "scroll" => {
                 let (f, id) = if on.is_empty() { (0, 0) } else { target(on)? };
+                if val == "end" {
+                    for n in 1..=40 {
+                        let was = t.on(f, "__v.size()")?;
+                        t.on(f, &format!("__v.scroll({id},9999)"))?;
+                        done()?;
+                        let end = Instant::now() + Duration::from_millis(2000);
+                        while t.on(f, "__v.size()").is_ok_and(|s| s == was) && Instant::now() < end {
+                            std::thread::sleep(Duration::from_millis(80));
+                        }
+                        if t.on(f, "__v.size()")? == was {
+                            return Ok(format!("nothing more loads after {n} scrolls"));
+                        }
+                    }
+                    return Ok("still loading more after 40 scrolls; send it again to go on".into());
+                }
                 let dy: f64 = match val.as_str() {
                     "" | "down" => 0.85,
                     "up" => -0.85,
                     "top" => -9999.0,
                     "bottom" => 9999.0,
-                    v => v.parse().map_err(|_| "scroll takes down, up, top or bottom")?,
+                    v => v.parse().map_err(|_| "scroll takes down, up, top, bottom or end")?,
                 };
                 let moved = t.on(f, &format!("__v.scroll({id},{dy})"))?;
                 done()?;
