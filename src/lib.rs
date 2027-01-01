@@ -8,3 +8,4 @@ pub mod ipc;
 pub mod mcp;
 mod safety;
 mod view;
+pub mod win;

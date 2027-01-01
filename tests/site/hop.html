@@ -1,0 +1,10 @@
+<!doctype html>
+<title>Hop</title>
+<h1>Hop</h1>
+<a id="go">Go</a>
+<script>
+  const q = location.search.slice(1);
+  const fresh = q.startsWith('new?');
+  go.href = fresh ? q.slice(4) : q;
+  if (fresh) go.target = '_blank';
+</script>

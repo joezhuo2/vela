@@ -31,17 +31,28 @@ One call can hold many steps, such as a whole form. All steps and targets are in
 - **Approvals** wait under the page title. See [safety.md](safety.md).
 - **Settings** has approvals, blocked and allowed sites, and ad blocking.
 
-`Ctrl+T` opens a site yourself, and `Ctrl+,` opens the settings.
+`Ctrl+T` opens a site in your own browser, and `Ctrl+,` opens the settings.
+
+## Your browser
+
+**Your browser** in the window, or `vela browse`, opens a normal Chrome window that is yours, with Chrome's own tabs, bookmarks, history and extensions.
+
+- Agents work in separate windows, out of sight and out of the taskbar. They cannot list, read or close your tabs.
+- Vela never closes or freezes your tabs. When you close the window and open it again, the tabs come back.
+- Logins are shared, so an agent asks before it opens a site you have used here. See [safety.md](safety.md#your-sites).
+- Ad and tracker blocking works here too.
+
+Only the addresses of your tabs are restored: not their back history, groups or pins. Incognito tabs are never saved.
 
 ## Sign-ins and human checks
 
-Open a site from the window and sign in once. Agents stay signed in there, also after a restart.
+Sign in once, in your own browser or when an agent hands a page to you. The login stays after a restart.
 
 When a page wants a sign-in, the agent is told to ask you. A human check that does not clear by itself is handed to you, and the agent goes on once it is gone. Vela never solves one.
 
 ## Sessions
 
-Each agent gets its own session with its own tabs. Sessions share your logins. An isolated session starts with none and forgets everything at the end.
+Each agent gets its own session with its own tabs. Sessions share your logins, but ask before they open a site from your own browser. An isolated session starts with none and forgets everything at the end.
 
 ## Flows
 

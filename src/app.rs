@@ -43,7 +43,7 @@ struct Shared {
     error: Option<String>,
     focus: bool,
     view: Option<String>,
-    opened: Option<String>,
+    opened: bool,
 }
 
 type Link = Arc<Mutex<Shared>>;
@@ -95,7 +95,7 @@ fn receive(link: &Link, mut v: Value) {
         }
         Some("focus") => link.lock().unwrap().focus = true,
         _ if v["ok"] == false => link.lock().unwrap().error = v["text"].take().as_str().map(str::to_owned),
-        _ if v["id"] == "start" => link.lock().unwrap().opened = v["text"].as_str().map(str::to_owned),
+        _ if v["id"] == "browse" => link.lock().unwrap().opened = true,
         _ => {}
     }
 }
@@ -119,6 +119,7 @@ struct App {
     copied: Option<Instant>,
     ending: Option<(String, Instant)>,
     busy: Option<Instant>,
+    typed: bool,
     wide_font: bool,
     saved: String,
 }
@@ -167,6 +168,7 @@ pub fn run() {
                 copied: None,
                 ending: None,
                 busy: None,
+                typed: false,
                 wide_font: false,
                 saved: String::new(),
             }))
@@ -399,7 +401,7 @@ impl App {
         let mut l = self.link.lock().unwrap();
         self.online = l.online;
         let frame = l.frame.take();
-        let (focus, error, opened) = (std::mem::take(&mut l.focus), l.error.take(), l.opened.take());
+        let (focus, error, opened) = (std::mem::take(&mut l.focus), l.error.take(), std::mem::take(&mut l.opened));
         if std::mem::take(&mut l.fresh) {
             self.state = std::mem::take(&mut l.state);
         }
@@ -416,11 +418,9 @@ impl App {
                 p => *p = Some((name, ctx.load_texture("view", img, TextureOptions::LINEAR))),
             }
         }
-        if let Some(n) = opened.filter(|n| !n.is_empty()) {
-            self.busy = None;
+        if opened && self.busy.take().is_some() && self.typed {
             self.adding = false;
             self.url.clear();
-            self.choose(&n);
         }
         let asks = self.state["asks"].as_array().map_or(0, Vec::len) + self.sessions().iter().filter(|s| waiting(s)).count();
         if focus || asks > self.asks {
@@ -464,19 +464,21 @@ impl App {
             put(ui, head.left_center() + vec2(S12, 0.0), Align2::LEFT_CENTER, "Vela", 15.0, INK);
         }
         let plus = Rect::from_center_size(if narrow { head.center() } else { head.right_center() - vec2(BTN / 2.0, 0.0) }, Vec2::splat(BTN));
-        if icon_at(ui, plus, icon::PLUS, "New session (Ctrl+T)", DIM).clicked() {
+        if icon_at(ui, plus, icon::PLUS, "Open a site (Ctrl+T)", DIM).clicked() {
             self.adding = self.settings || !self.adding;
             self.settings = false;
         }
         let foot = Rect::from_min_max(pos2(rect.left() + S8, rect.bottom() - S8 - 36.0), rect.right_bottom() - vec2(S8, S8));
-        let list = Rect::from_min_max(pos2(rect.left() + S8, head.bottom() + S8), pos2(rect.right() - S8, foot.top() - S8));
+        let own = Rect::from_min_size(pos2(rect.left() + S8, head.bottom() + S8), vec2(rect.width() - S16, 48.0));
+        self.own_browser(ui, own, narrow);
+        let list = Rect::from_min_max(pos2(rect.left() + S8, own.bottom() + S16), pos2(rect.right() - S8, foot.top() - S8));
         let all = self.sessions();
         let row = 52.0;
         let mut go = None;
         let mut end = None;
         child(ui, "sessions", list, |ui| {
             if all.is_empty() && !narrow {
-                let t = if self.online { "No sessions yet" } else { "Starting…" };
+                let t = if self.online { "No agents yet" } else { "Starting…" };
                 put(ui, list.min + vec2(S12, S8), Align2::LEFT_TOP, t, 13.0, FAINT);
             }
             ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -557,6 +559,36 @@ impl App {
         }
     }
 
+    fn own_browser(&mut self, ui: &mut Ui, r: Rect, narrow: bool) {
+        let resp = ui.interact(r, Id::new("own browser"), if self.online { Sense::click() } else { Sense::hover() });
+        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, self.online, "Your browser"));
+        let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && self.online, FAST);
+        let fill = if resp.is_pointer_button_down_on() { RAISED } else { RAISED.gamma_multiply(h * 0.6) };
+        ui.painter().rect_filled(r, CornerRadius::same(ROUND), fill);
+        ring(ui, &resp, ROUND);
+        let n = self.state["yours"].as_u64().unwrap_or(0);
+        let sub = match n {
+            _ if self.opening() => "Opening…".to_owned(),
+            0 => "Closed".into(),
+            1 => "1 tab open".into(),
+            n => format!("{n} tabs open"),
+        };
+        let a = if self.online { 1.0 } else { 0.4 };
+        let ink = if n > 0 { ACCENT } else { mix(DIM, INK, h) }.gamma_multiply(a);
+        put(ui, if narrow { r.center() } else { pos2(r.left() + S16, r.top() + 17.0) }, Align2::CENTER_CENTER, icon::BROWSER, 16.0, ink);
+        if !narrow {
+            let w = r.width() - S32 - S12;
+            let g = fit(ui, "Your browser", 13.0, INK, w, 1);
+            ui.painter().galley_with_override_text_color(pos2(r.left() + S32, r.top() + S8), g, INK.gamma_multiply(a));
+            let g = fit(ui, &sub, 12.0, FAINT, w, 1);
+            ui.painter().galley(pos2(r.left() + S32, r.top() + 26.0), g, FAINT);
+        }
+        let resp = if narrow { resp.on_hover_text(format!("Your browser: {}", sub.to_lowercase())) } else { resp };
+        if self.online && resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            self.browse("");
+        }
+    }
+
     fn cards(&mut self, ui: &mut Ui, area: Rect) -> f32 {
         let asks = self.state["asks"].as_array().cloned().unwrap_or_default();
         let held = self.sessions().into_iter().find(|s| text(s, "name") == self.session).filter(|s| s["held"].is_string());
@@ -575,6 +607,7 @@ impl App {
             |a| {
                 let more = if asks.len() > 1 { format!(" (1 of {})", asks.len()) } else { String::new() };
                 let q = match text(a, "kind") {
+                    "login" => "Let this agent be signed in as you on",
                     "purchase" => "Allow this purchase on",
                     "send" => "Allow sending this on",
                     "delete" => "Allow deleting this on",
@@ -658,17 +691,21 @@ impl App {
         self.send(&json!({"cmd": "take", "session": s}));
     }
 
-    fn start(&mut self) {
-        if self.url.trim().is_empty() || self.busy.is_some_and(|b| b.elapsed() < Duration::from_secs(20)) {
+    fn opening(&self) -> bool {
+        self.busy.is_some_and(|b| b.elapsed() < Duration::from_secs(20))
+    }
+
+    fn browse(&mut self, url: &str) {
+        if self.opening() {
             return;
         }
         #[cfg(windows)]
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX);
         }
-        let u = self.url.clone();
-        if self.send(&json!({"cmd": "start", "id": "start", "url": u})) {
+        if self.send(&json!({"cmd": "browse", "id": "browse", "url": url})) {
             self.busy = Some(Instant::now());
+            self.typed = !url.is_empty();
         }
     }
 
@@ -734,9 +771,9 @@ impl App {
         child(ui, "welcome", r, |ui| {
             ui.spacing_mut().item_spacing = vec2(S8, S8);
             put(ui, r.min, Align2::LEFT_TOP, "Open a site", 20.0, INK);
-            let g = fit(ui, "Sign in here once and your agents stay signed in.", 13.0, DIM, w, 2);
+            let g = fit(ui, "It opens in your own browser. Agents ask before they use a site you use there.", 13.0, DIM, w, 2);
             ui.painter().galley(r.min + vec2(0.0, S32), g, DIM);
-            let busy = self.busy.is_some_and(|b| b.elapsed() < Duration::from_secs(20));
+            let busy = self.opening();
             let label = if busy { "Opening…" } else { "Open" };
             let bw = button_width(ui, "Opening…");
             let f = Rect::from_min_size(r.min + vec2(0.0, 64.0), vec2(w - bw - S8, BTN));
@@ -744,7 +781,8 @@ impl App {
             let b = Rect::from_min_size(pos2(f.right() + S8, f.top()), vec2(bw, BTN));
             let on = self.online && !busy && !self.url.trim().is_empty();
             if button_at(ui, b, label, Look::Main, on).clicked() || (go && on) {
-                self.start();
+                let u = self.url.trim().to_owned();
+                self.browse(&u);
             }
             if busy {
                 ui.ctx().request_repaint_after(Duration::from_millis(500));

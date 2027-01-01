@@ -88,6 +88,7 @@ impl Agent {
             .arg("mcp")
             .env("VELA_HOME", &home)
             .env("VELA_NO_APP", "1")
+            .env("VELA_TEST_WINDOW", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -396,6 +397,70 @@ fn logins() {
     std::thread::sleep(Duration::from_secs(1));
     let (n, _, t) = pages(&a);
     assert_eq!(n, 1, "after a crash: {t}");
+}
+
+#[test]
+fn your_own_browser() {
+    let mut a = Agent::new("own");
+    let at = |h: &str, p: &str| format!("http://{h}.localhost:{}/{p}", a.port);
+    let (shop, bank) = (at("shop", "form.html"), at("bank", "list.html"));
+    let hop = format!("http://127.0.0.1:{}/hop.html?{bank}", a.port);
+    let status = |a: &Agent| -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_vela")).arg("status").env("VELA_HOME", &a.home).output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    a.call("tabs", json!({}));
+    let mut app = a.app();
+    app.send(json!({"cmd": "browse", "url": shop}));
+    app.until(|v| v["yours"] == 1);
+    app.send(json!({"cmd": "browse", "url": bank}));
+    app.until(|v| v["yours"] == 2);
+
+    let open = |a: &mut Agent, url: &str| a.send("tools/call", json!({"name": "open", "arguments": {"url": url}}));
+    open(&mut a, &shop);
+    let q = app.answer(false, false);
+    assert!(q["kind"] == "login" && q["site"] == "shop.localhost", "{q}");
+    assert!(a.read().to_string().contains("said no"));
+    open(&mut a, &shop);
+    app.answer(true, false);
+    assert!(a.read().to_string().contains("Full name"));
+    let (ok, t) = a.call("open", json!({"url": shop}));
+    assert!(ok && t.contains("Search city"), "asked twice: {t}");
+    let (ok, t) = a.call("open", json!({"url": bank, "session": "alone", "isolated": true}));
+    assert!(ok && t.contains("Books"), "{t}");
+
+    a.call("open", json!({"url": hop}));
+    a.good(json!([{"do": "click", "on": "Go"}]), "bank.localhost was stopped");
+    let (_, t) = a.call("look", json!({}));
+    assert!(t.contains("Go") && !t.contains("Book"), "{t}");
+    a.call("open", json!({"url": hop.replace("hop.html", "hop.html?new")}));
+    a.good(json!([{"do": "click", "on": "Go"}]), "bank.localhost was stopped");
+    let (_, t) = a.call("look", json!({}));
+    assert!(!t.contains("Book"), "{t}");
+
+    let st = status(&a);
+    std::thread::sleep(Duration::from_millis(1500));
+    Command::new("taskkill").args(["/F", "/PID", &st["hub_pid"].to_string()]).output().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    a.call("tabs", json!({}));
+    let mut app = a.app();
+    app.send(json!({"cmd": "browse", "url": ""}));
+    app.until(|v| v["yours"] == 2);
+    std::thread::sleep(Duration::from_secs(24));
+    let now = status(&a);
+    assert_eq!(now["chrome_pid"], st["chrome_pid"], "closed or doubled while in use");
+
+    drop(app);
+    Command::new(env!("CARGO_BIN_EXE_vela")).arg("stop").env("VELA_HOME", &a.home).output().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    a.call("tabs", json!({}));
+    let mut app = a.app();
+    app.send(json!({"cmd": "browse", "url": ""}));
+    app.send(json!({"cmd": "browse", "url": ""}));
+    app.until(|v| v["yours"] == 2);
+    std::thread::sleep(Duration::from_millis(1500));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(a.home.join("browser.json")).unwrap()).unwrap();
+    assert_eq!(saved["tabs"], json!([shop, bank]), "{saved}");
 }
 
 #[test]

@@ -22,7 +22,7 @@
   <a href="#license">License</a>
 </p>
 
-> Vela is a web browser for AI agents. It drives real Chrome, shows pages to the agent as short lines of text, checks every step it takes, and asks you before it buys, sends or deletes anything.
+> Vela is a web browser for AI agents and for you, at the same time. It drives real Chrome, shows pages to the agent as short lines of text, checks every step it takes, and asks you before it buys, sends or deletes anything.
 
 > [!IMPORTANT]
 > Vela runs on Windows and needs Google Chrome. It has its own Chrome profile,
@@ -41,7 +41,7 @@ claude mcp add -s user vela -- "C:\path\to\vela.exe" mcp
 ```
 
 - Other MCP clients work the same way: run `vela.exe` with `mcp`.
-- Open a site in the window and sign in once. Your agents stay signed in there.
+- Click **Your browser** to browse and sign in yourself. Agents share those logins, and ask before they open a site you use.
 
 > [!NOTE]
 > The files are not signed, so Windows may warn you the first time.
@@ -50,12 +50,13 @@ claude mcp add -s user vela -- "C:\path\to\vela.exe" mcp
 
 | | What it does |
 |---|---|
+| **[Your browser too](docs/features.md#your-browser)** | Browse in a normal Chrome window while agents work in theirs. Your tabs are never touched, and come back next time |
 | **[Checked steps](docs/features.md#steps)** | Finds the element, checks that nothing covers it, acts, and confirms the result. A failed step says why |
 | **[Few tokens](docs/features.md#reading-pages)** | Pages are short lines with refs like `e12`, and after a step the agent gets only what changed |
 | **[Many steps per call](docs/tools.md#steps)** | A whole form, or "click until gone" for a Load more button, is one call |
 | **[Real browser](docs/features.md#pace)** | Your Chrome, your connection, natural input and a pause between pages on the same site |
 | **[You take over](docs/features.md#sign-ins-and-human-checks)** | Sign-ins, second steps and human checks are handed to you, then the agent goes on |
-| **[Approvals](docs/safety.md)** | Buying, sending, deleting, passwords and uploads wait for your yes |
+| **[Approvals](docs/safety.md)** | Opening a site you use, buying, sending, deleting, passwords and uploads wait for your yes |
 | **[Parallel sessions](docs/features.md#sessions)** | Each agent has its own tabs, and can be isolated from your logins |
 | **[Flows](docs/features.md#flows)** | Save the steps that worked under a name and run them again with new values |
 | **[The window](docs/features.md#the-window)** | Every session with a live view and a log of each step |

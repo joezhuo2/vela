@@ -11,6 +11,19 @@ pub fn host(url: &str) -> String {
     h.split(':').next().unwrap_or("").trim_end_matches('.').to_lowercase()
 }
 
+const SHARED: [&str; 10] = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "web.app", "herokuapp.com", "onrender.com", "blogspot.com"];
+
+pub fn site(url: &str) -> String {
+    let h = host(url);
+    if h.parse::<std::net::IpAddr>().is_ok() {
+        return h;
+    }
+    let p: Vec<&str> = h.split('.').collect();
+    let n = p.len();
+    let wide = n > 2 && (SHARED.contains(&p[n - 2..].join(".").as_str()) || (p[n - 1].len() == 2 && matches!(p[n - 2], "co" | "com" | "org" | "net" | "gov" | "edu" | "ac" | "gob" | "or" | "ne" | "go")));
+    p[n.saturating_sub(if wide { 3 } else { 2 })..].join(".")
+}
+
 pub fn clean_rule(s: &str) -> String {
     let s = s.trim();
     let h = if s.contains("://") { host(s) } else { host(&format!("x://{s}")) };
@@ -132,6 +145,16 @@ mod tests {
         assert!(url_ok(&c, "https://x.bad.com/").is_err());
         assert!(url_ok(&Config::default(), "file:///c:/x").is_err());
         assert!(url_ok(&Config::default(), "javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn sites() {
+        for (u, s) in [
+            ("https://mail.google.com/a", "google.com"), ("https://www.bbc.co.uk", "bbc.co.uk"), ("https://ada.github.io/x", "ada.github.io"),
+            ("http://192.168.1.4:80/", "192.168.1.4"), ("http://localhost:3000", "localhost"), ("https://x.com", "x.com"), ("https://t.co/a", "t.co"),
+        ] {
+            assert_eq!(site(u), s, "{u}");
+        }
     }
 
     #[test]
