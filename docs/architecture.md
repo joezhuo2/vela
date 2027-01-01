@@ -30,9 +30,9 @@ Measured on one Windows laptop with one page open and nothing happening:
 
 | | Private memory | CPU |
 |---|---|---|
-| Hub | 1 MB | 0% |
-| Window | 74 MB | 0% |
-| Chrome | 303 MB | 0.02% |
+| Hub | 2 MB | 0% |
+| Window | 97 MB | 0% |
+| Chrome | 337 MB | 0.04% |
 
 About 165 MB of Chrome's share is its graphics process, whatever the page. To keep it down:
 
