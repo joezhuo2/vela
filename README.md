@@ -71,17 +71,17 @@ claude mcp add -s user vela -- "C:\path\to\vela.exe" mcp
 
 ## Benchmark
 
-The same 15 web tasks with Claude Sonnet 5.6, run once each on December 29, 2026:
+32 web tasks with Claude Sonnet 5.6, five runs each in both browsers, January 1, 2027:
 
 | | Vela | Claude in Chrome |
 |---|---|---|
-| Right answers | 15 of 15 | 15 of 15 |
-| Time | 214 s | 412 s |
-| Calls | 49 | 98 |
-| Tokens | 1.41 M | 3.32 M |
-| Cost | $0.54 | $1.49 |
+| Right, 8 hard tasks Vela was never tuned on | 40 of 40 | 33 of 40 |
+| Right, the other 24 tasks | 120 of 120 | 120 of 120 |
+| Mean time per run | 20 s | 54 s |
+| Tokens, all runs | 19.1 M | 47.0 M |
+| Cost, all runs | $7.43 | $19.95 |
 
-11 of the tasks were also used to tune Vela. [How it was measured](docs/benchmark.md) has every task and the limits.
+Most of the lead in accuracy comes from one page that keeps moving. [How it was measured](docs/benchmark.md) has every task, the failures and the limits.
 
 ## Documentation
 

@@ -115,7 +115,8 @@ def transcript(out):
             continue
         if m.get("type") == "result":
             r = m
-        content = (m.get("message") or {}).get("content")
+        msg = m.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
         for c in content if isinstance(content, list) else []:
             if c.get("type") == "tool_use" and c["name"] != "ToolSearch":
                 calls += 1
