@@ -134,7 +134,7 @@ pub fn launch(cfg: &Config, notify: Notify, gate: Gate) -> Result<Arc<Browser>, 
     cmd.arg(format!("--remote-debugging-port={port}"))
         .arg(format!("--user-data-dir={}", home.join("profile").display()))
         .args(["--no-first-run", "--no-default-browser-check"])
-        .args(["--disable-backgrounding-occluded-windows", "--hide-crash-restore-bubble", "--process-per-site", "--restore-last-session"])
+        .args(["--disable-backgrounding-occluded-windows", "--hide-crash-restore-bubble", "--restore-last-session"])
         .arg("--disable-features=CalculateNativeWinOcclusion,OptimizationHints,MediaRouter,OptimizationGuideModelDownloading,SpareRendererForSitePerProcess")
         .arg(format!("--window-size={},{}", VIEW.0, VIEW.1))
         .arg("--no-startup-window");

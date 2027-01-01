@@ -20,6 +20,7 @@ Use Vela as your own browser while agents work beside you.
 ### Fixed
 
 - A link, form or script that opened a new tab could show an agent a blocked site, or one outside the allowed list. New tabs are now checked before they load anything.
+- Clicks are no longer lost in one agent while another opens a pop-up on the same site. Tabs of one site now run apart, which takes more memory when several are open.
 - An approval no longer stays hidden behind the "Open a site" page.
 - Agent windows left behind when Vela's background process was killed are closed when it starts again.
 
