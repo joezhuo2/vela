@@ -2,7 +2,8 @@ use crate::ipc;
 use serde_json::{Value, json};
 
 const HELP: &str = "vela                          open the app
-vela open <url>               open a page and print it
+vela browse [url]             open your own browser window
+vela open <url>               open a page for an agent and print it
 vela look [words]             print the page, or only matching lines
 vela look --text              print the reading text
 vela look --js <script>       run read-only JavaScript
@@ -58,7 +59,7 @@ pub fn run(args: &[String]) -> i32 {
             println!("vela {}", env!("CARGO_PKG_VERSION"));
             return 0;
         }
-        "open" => q["url"] = p(1).into(),
+        "open" | "browse" => q["url"] = p(1).into(),
         "look" => {
             if shot.is_some() {
                 q["screenshot"] = true.into();

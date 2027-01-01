@@ -2,7 +2,7 @@
 
 ## Approvals
 
-These wait for you in the window: buying, sending or posting, deleting, typing passwords or card numbers, uploading files. You can turn each off in Settings. "Always here" remembers a yes for one site, but never for buying.
+These wait for you in the window: opening a site you use yourself, buying, sending or posting, deleting, typing passwords or card numbers, uploading files. You can turn each off in Settings. "Always here" remembers a yes for one site, but never for buying.
 
 Vela decides from the words and fields around a button.
 
@@ -12,9 +12,18 @@ Vela decides from the words and fields around a button.
 
 Sites on `localhost` and `127.0.0.1` never ask, so agents can test your own apps.
 
-## Sites
+## Your sites
 
-Blocked sites never open. If you list allowed sites, only those open.
+Vela remembers which sites you opened in [your own browser](features.md#your-browser). An agent needs your yes before it opens one of them, once per session. This also covers links, redirects and pop-ups.
+
+- A site means the whole domain: a yes for `mail.google.com` is a yes for `google.com`.
+- Sites you never opened there do not ask, even if an agent signed in to them.
+- A site shown inside another page, such as a "Sign in with" box, does not ask.
+- Isolated sessions do not ask, because they have none of your logins.
+
+## Blocked and allowed sites
+
+Blocked sites never open for an agent. If you list allowed sites, agents can only open those. Your own tabs are not limited.
 
 ## Page text
 
@@ -25,7 +34,7 @@ Text from a page reaches the agent inside a tag with a random name, with a warni
 ## What Vela cannot stop
 
 - An agent that can run commands on your computer can reach Vela's files, its connection token and the Chrome profile, and so get around approvals.
-- Every session shares your logins unless it was opened as isolated.
+- Every session shares your logins unless it was opened as isolated. Only the approval above stands between an agent and a site you use.
 
 ## Blocked pages
 

@@ -4,7 +4,7 @@ use crate::config::{self, Config};
 use crate::safety;
 use crate::view::Page;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -48,6 +48,7 @@ struct Data {
     owner: u64,
     left: Option<Instant>,
     closing: bool,
+    sites: Vec<String>,
 }
 
 impl Data {
@@ -100,7 +101,18 @@ impl Drop for Turn {
     }
 }
 
+#[derive(Default)]
+struct Mine {
+    tabs: Vec<String>,
+    place: Value,
+    open: usize,
+    due: Option<Instant>,
+}
+
 pub struct Hub {
+    sites: Mutex<BTreeSet<String>>,
+    mine: Mutex<Mine>,
+    opening: Mutex<()>,
     me: Weak<Self>,
     cfg: Mutex<Config>,
     browser: Mutex<Option<Arc<Browser>>>,
@@ -164,6 +176,14 @@ fn slug(s: &str) -> String {
     s.trim_matches('-').chars().take(60).collect()
 }
 
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect()
+}
+
+fn web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
 pub fn run() -> std::io::Result<()> {
     let home = config::home();
     let lock = std::fs::File::options().create(true).truncate(false).write(true).open(home.join("hub.lock"))?;
@@ -173,7 +193,11 @@ pub fn run() -> std::io::Result<()> {
     let l = TcpListener::bind("127.0.0.1:0")?;
     let token = random();
     config::write(&home.join("hub.json"), &json!({"port": l.local_addr()?.port(), "token": token, "version": env!("CARGO_PKG_VERSION")}).to_string())?;
+    let old: Value = std::fs::read_to_string(home.join("browser.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let hub = Arc::new_cyclic(|me| Hub {
+        sites: Mutex::new(strings(&old["sites"]).into_iter().collect()),
+        mine: Mutex::new(Mine { tabs: strings(&old["tabs"]), place: old["place"].clone(), ..Default::default() }),
+        opening: Mutex::default(),
         me: me.clone(),
         cfg: Mutex::new(Config::load()),
         browser: Mutex::default(),
@@ -296,7 +320,7 @@ impl Hub {
             .collect();
         let asks: Vec<Value> = self.asks.lock().unwrap().iter().map(|a| json!({"id": a.id, "session": a.session, "kind": a.kind, "site": a.site, "text": a.text})).collect();
         let chrome = self.browser.lock().unwrap().as_ref().is_some_and(|b| b.alive());
-        self.push(&json!({"ev": "state", "sessions": sessions, "asks": asks, "chrome": chrome, "settings": self.cfg.lock().unwrap().json(), "flows": flows()}), false);
+        self.push(&json!({"ev": "state", "sessions": sessions, "asks": asks, "chrome": chrome, "settings": self.cfg.lock().unwrap().json(), "flows": flows(), "yours": self.mine.lock().unwrap().open}), false);
     }
 
     fn need_app(&self) {
@@ -321,15 +345,74 @@ impl Hub {
         self.sessions.lock().unwrap().values().find(|s| s.d.lock().unwrap().tabs.iter().any(|x| Arc::ptr_eq(x, t))).cloned()
     }
 
+    fn note_yours(&self) {
+        let Some(b) = self.browser.lock().unwrap().clone().filter(|b| b.alive()) else { return };
+        let changed = {
+            let mut m = self.mine.lock().unwrap();
+            let all = b.yours();
+            self.sites.lock().unwrap().extend(all.iter().filter(|t| !t.private && web(&t.url)).map(|t| safety::site(&t.url)));
+            m.due.get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
+            let was = std::mem::replace(&mut m.open, all.len());
+            if (was == 0) != all.is_empty() {
+                b.downloads(!all.is_empty());
+            }
+            was != all.len()
+        };
+        if changed {
+            self.publish();
+        }
+        self.tick.notify_all();
+    }
+
+    fn save_yours(&self) {
+        let b = self.browser.lock().unwrap().clone().filter(|b| b.alive());
+        let all: Vec<_> = b.iter().flat_map(|b| b.yours()).filter(|t| !t.private).collect();
+        let place = b.zip(all.first()).map(|(b, t)| b.bounds(&t.id)).unwrap_or_default();
+        let sites = self.sites.lock().unwrap().clone();
+        let body = {
+            let mut m = self.mine.lock().unwrap();
+            m.due = None;
+            if !all.is_empty() {
+                m.tabs = all.into_iter().map(|t| t.url).filter(|u| web(u) || u.starts_with("file:")).collect();
+            }
+            if matches!(text(&place, "windowState"), "normal" | "maximized") {
+                m.place = place;
+            }
+            json!({"tabs": m.tabs, "place": m.place, "sites": sites}).to_string()
+        };
+        let _ = config::write(&config::home().join("browser.json"), &body);
+    }
+
+    fn may(&self, s: Option<&Arc<Session>>, url: &str) -> Result<(), String> {
+        let site = safety::site(url);
+        if !web(url) || safety::local(&safety::host(url)) || !self.sites.lock().unwrap().contains(&site) || s.is_some_and(|s| s.isolated || s.d.lock().unwrap().sites.contains(&site)) {
+            return Ok(());
+        }
+        let c = self.cfg.lock().unwrap();
+        if !c.ask.iter().any(|k| k == "login") || c.always.iter().any(|(h, k)| *h == site && k == "login") {
+            return Ok(());
+        }
+        Err(format!("{site} was stopped because the user uses it in their own browser. To ask them, call open with {url}"))
+    }
+
     fn on_event(&self, e: Event) {
         match e {
+            Event::Yours => return self.note_yours(),
             Event::TabOpened(t) => {
                 let s = (!t.opener.is_empty())
                     .then(|| self.sessions.lock().unwrap().values().find(|s| s.d.lock().unwrap().tabs.iter().any(|x| x.target == t.opener)).cloned())
                     .flatten();
                 let Some(s) = s else { return };
+                let stopped = self.allowed(&s, &t.url()).err();
                 let held = {
                     let mut d = s.d.lock().unwrap();
+                    if let (Some(why), None) = (&stopped, &d.held) {
+                        if let Some(was) = d.pick() {
+                            was.lock().notes.push(why.clone());
+                        }
+                        drop(d);
+                        return t.close();
+                    }
                     if d.tabs.iter().any(|x| x.target == t.target) {
                         return;
                     }
@@ -351,7 +434,10 @@ impl Hub {
             }
             Event::Navigated(t) => {
                 let url = t.lock().url.clone();
+                let Some(s) = self.owner(&t) else { return };
                 let ok = safety::url_ok(&self.cfg.lock().unwrap(), &url);
+                let held = s.d.lock().unwrap().held.is_some();
+                let ok = ok.and_then(|()| if held { Ok(()) } else { self.may(Some(&s), &url) });
                 if let Err(e) = ok
                     && !url.starts_with("chrome-error:")
                 {
@@ -360,6 +446,10 @@ impl Hub {
                 }
             }
             Event::Closed => {
+                {
+                    let mut m = self.mine.lock().unwrap();
+                    m.open = 0;
+                }
                 for s in self.sessions.lock().unwrap().values() {
                     let mut d = s.d.lock().unwrap();
                     if let Some(t) = d.tabs.get(d.active) {
@@ -383,15 +473,28 @@ impl Hub {
             return Ok(x.clone());
         }
         let cfg = self.cfg.lock().unwrap().clone();
+        let tabs = self.mine.lock().unwrap().tabs.clone();
         let n = {
             let me = self.me.clone();
-            browser::launch(&cfg, self.notify(), Arc::new(move |u, main| {
-                me.upgrade().is_none_or(|h| {
+            browser::launch(&cfg, self.notify(), Arc::new(move |t, u, main| {
+                let Some(h) = me.upgrade() else { return Ok(()) };
+                {
                     let c = h.cfg.lock().unwrap();
-                    if main { safety::url_ok(&c, u).is_ok() } else { !safety::blocked(&c, u) }
-                })
+                    if if main { safety::url_ok(&c, u).is_err() } else { safety::blocked(&c, u) } {
+                        return Err(format!("{u} was stopped because the user does not allow that site"));
+                    }
+                }
+                if !main {
+                    return Ok(());
+                }
+                let s = h.owner(t).or_else(|| h.sessions.lock().unwrap().values().find(|s| s.d.lock().unwrap().tabs.iter().any(|x| x.target == t.opener)).cloned());
+                if s.as_ref().is_some_and(|s| s.d.lock().unwrap().held.is_some()) {
+                    return Ok(());
+                }
+                h.may(s.as_ref(), u)
             }))?
         };
+        n.sort(&tabs);
         *b = Some(n.clone());
         Ok(n)
     }
@@ -423,6 +526,7 @@ impl Hub {
                         owner: conn,
                         left: None,
                         closing: false,
+                        sites: vec![],
                     }),
                 })
             })
@@ -510,6 +614,7 @@ impl Hub {
         };
         if let Some(t) = t {
             t.freeze(false);
+            self.guard(s, &t, &t.url())?;
             return Ok(t);
         }
         if last.is_empty() || last == "about:blank" {
@@ -518,6 +623,19 @@ impl Hub {
         let t = self.load(s, &last, None)?;
         t.lock().notes.push("the page had been closed, so it was opened again; earlier refs no longer work".into());
         Ok(t)
+    }
+
+    fn allowed(&self, s: &Arc<Session>, url: &str) -> Result<(), String> {
+        if web(url) {
+            safety::url_ok(&self.cfg.lock().unwrap(), url)?;
+        }
+        self.may(Some(s), url)
+    }
+
+    fn guard(&self, s: &Arc<Session>, t: &Arc<Tab>, url: &str) -> Result<(), String> {
+        self.allowed(s, url).inspect_err(|_| {
+            let _ = t.navigate("about:blank");
+        })
     }
 
     fn wait_free(&self, s: &Arc<Session>) -> Result<(), String> {
@@ -568,7 +686,7 @@ impl Hub {
                 });
                 return say("Stopped.");
             }
-            "answer" | "take" | "release" | "view" | "settings" | "end" | "forget_flow" | "start" => return self.from_app(&cmd, q, conn),
+            "answer" | "take" | "release" | "view" | "settings" | "end" | "forget_flow" | "browse" => return self.from_app(&cmd, q, conn),
             _ => {}
         }
         let Some(turn) = turn else { return Err(format!("Unknown command {cmd}.")) };
@@ -645,18 +763,19 @@ impl Hub {
                     let _ = a.remove(i).tx.send((q["yes"] == true, q["always"] == true));
                 }
             }
-            "start" => {
+            "browse" => {
                 let url = fix_url(text(q, "url"));
-                safety::url_ok(&self.cfg.lock().unwrap(), &url)?;
-                let name = (1..).map(|n| format!("you-{n}")).find(|n| !self.sessions.lock().unwrap().contains_key(n)).unwrap();
-                let s = self.session(&name, q["isolated"] == true, 0);
-                s.d.lock().unwrap().held = Some("You opened this session.".into());
-                self.publish();
-                let t = self.open_tab(&s).inspect_err(|_| self.end(&s))?;
-                let _ = t.place(true);
-                self.publish();
-                t.navigate(&url)?;
-                return say(name);
+                if !(url.is_empty() || web(&url) || url.starts_with("file:") || url.starts_with("chrome:")) {
+                    return Err("That address cannot be opened. Use one that starts with http or https.".into());
+                }
+                let _one = self.opening.lock().unwrap();
+                let b = self.browser()?;
+                let (tabs, place) = {
+                    let m = self.mine.lock().unwrap();
+                    (m.tabs.clone(), m.place.clone())
+                };
+                b.browse(&url, &tabs, &place)?;
+                self.note_yours();
             }
             "take" => {
                 let s = s.ok_or("That session has ended.")?;
@@ -673,7 +792,7 @@ impl Hub {
                     d.tabs.get(d.active).cloned()
                 };
                 if let Some(t) = t {
-                    let _ = t.place(false);
+                    self.put_away(&t);
                 }
                 s.free.notify_all();
                 self.tick.notify_all();
@@ -778,6 +897,13 @@ impl Hub {
         self.need_app();
     }
 
+    fn put_away(&self, t: &Arc<Tab>) {
+        let b = self.browser.lock().unwrap().clone();
+        if let Some(b) = b {
+            let _ = b.put_away(t);
+        }
+    }
+
     fn watch_wall(&self, s: &Arc<Session>, t: &Arc<Tab>) {
         let (hub, s, t) = (self.arc(), s.clone(), t.clone());
         std::thread::spawn(move || {
@@ -798,7 +924,7 @@ impl Hub {
                 d.held = None;
                 d.used = Instant::now();
             }
-            let _ = t.place(false);
+            hub.put_away(&t);
             s.free.notify_all();
             hub.publish();
             hub.tick.notify_all();
@@ -811,6 +937,7 @@ impl Hub {
             o[k] = v.clone();
         }
         let mut p = Page::from(t.snap(&o)?);
+        self.guard(s, t, &p.url)?;
         let walled = |p: &Page| p.sig["challenge"] == true && !safety::local(&safety::host(&p.url));
         if !walled(&p) {
             s.d.lock().unwrap().asked_url.clear();
@@ -824,7 +951,9 @@ impl Hub {
             }
             if !walled(&p) {
                 let _ = t.settle(Duration::from_secs(5));
-                return Ok(Page::from(t.snap(&o)?));
+                p = Page::from(t.snap(&o)?);
+                self.guard(s, t, &p.url)?;
+                return Ok(p);
             }
             {
                 let mut d = s.d.lock().unwrap();
@@ -999,7 +1128,7 @@ impl Hub {
     }
 
     fn approve(&self, s: &Arc<Session>, kind: &str, url: &str, what: &str) -> Result<(), String> {
-        let site = safety::host(url);
+        let site = if kind == "login" { safety::site(url) } else { safety::host(url) };
         {
             let c = self.cfg.lock().unwrap();
             if safety::local(&site) || !c.ask.iter().any(|k| k == kind) || c.always.iter().any(|(h, k)| *h == site && k == kind) {
@@ -1134,6 +1263,10 @@ impl Hub {
         if act == "open" || act == "open_tab" {
             let url = fix_url(&val);
             safety::url_ok(&self.cfg.lock().unwrap(), &url)?;
+            if self.may(Some(s), &url).is_err() {
+                self.approve(s, "login", &url, &format!("{} wants to open {url}", s.name))?;
+                s.d.lock().unwrap().sites.push(safety::site(&url));
+            }
             let host = safety::host(&url);
             if !safety::local(&host) {
                 let wait = {
@@ -1583,12 +1716,21 @@ impl Hub {
                     }
                 }
             }
-            let none = self.sessions.lock().unwrap().is_empty();
+            let due = self.mine.lock().unwrap().due;
+            if let Some(at) = due {
+                if now >= at {
+                    self.save_yours();
+                } else {
+                    soon(at);
+                }
+            }
+            let free = self.mine.lock().unwrap().open == 0;
+            let none = free && self.sessions.lock().unwrap().is_empty();
             let unused = all.iter().all(|s| {
                 let d = s.d.lock().unwrap();
                 d.tabs.is_empty() && !d.busy && d.held.is_none()
             });
-            if (conns == 0 && none) || (unused && self.browser.lock().unwrap().is_some()) {
+            if (conns == 0 && none) || (unused && free && self.browser.lock().unwrap().is_some()) {
                 let at = *idle.get_or_insert(now) + Duration::from_secs(20);
                 if now >= at {
                     let old = self.browser.lock().unwrap().take();

@@ -31,7 +31,7 @@ If a name fits several elements, the step fails and lists their refs.
 
 ## Command line
 
-`vela help` lists the commands. They use the same browser as the MCP server:
+`vela help` lists the commands. `vela browse [url]` opens your own browser window. The others work in an agent session, like the MCP server:
 
 ```
 vela --session work open news.ycombinator.com

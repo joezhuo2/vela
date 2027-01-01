@@ -13,6 +13,7 @@ The hub starts when something needs it, owns Chrome and all sessions, and quits 
 | `src/hub.rs` | Sessions, steps, approvals, flows, log |
 | `src/browser.rs` | Starting Chrome, tabs, frames, input, waiting |
 | `src/cdp.rs` | Connection to Chrome |
+| `src/win.rs` | Chrome's windows: bringing yours to the front, keeping agents' out of the taskbar |
 | `src/page.js` | Runs in each page: reads it, finds elements, checks clicks |
 | `src/view.rs` | Page text and what changed |
 | `src/safety.rs`, `src/config.rs` | Risk rules, site rules, settings |
@@ -34,4 +35,4 @@ About 165 MB of Chrome's share is its graphics process, whatever the page. To ke
 - Ads and trackers are not loaded.
 - A tab is frozen after 2 minutes without use.
 - An agent's tabs close 2 minutes after the agent leaves, others after 30 minutes without use.
-- Chrome closes 20 seconds after the last tab.
+- Chrome closes 20 seconds after the last tab. Your own tabs count, and are never frozen or closed.

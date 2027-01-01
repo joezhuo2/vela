@@ -24,11 +24,12 @@ pub struct Config {
     pub block_ads: bool,
 }
 
-pub const KINDS: [(&str, &str); 5] = [
+pub const KINDS: [(&str, &str); 6] = [
+    ("login", "Opening sites you use yourself"),
     ("purchase", "Buying or paying"),
     ("send", "Sending, posting or submitting"),
     ("delete", "Deleting or cancelling"),
-    ("password", "Typing passwords and card numbers"),
+    ("password", "Passwords and card numbers"),
     ("upload", "Uploading files"),
 ];
 
@@ -42,8 +43,12 @@ impl Config {
     pub fn from(v: &Value) -> Self {
         let d = Self::default();
         let list = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>());
+        let mut ask = list("ask").unwrap_or(d.ask);
+        if v["version"].is_null() && !ask.iter().any(|a| a == "login") {
+            ask.push("login".into());
+        }
         Self {
-            ask: list("ask").unwrap_or(d.ask),
+            ask,
             allow: list("allow").unwrap_or_default(),
             block: list("block").unwrap_or_default(),
             always: v["always"]
@@ -57,7 +62,7 @@ impl Config {
     }
 
     pub fn json(&self) -> Value {
-        json!({"ask": self.ask, "allow": self.allow, "block": self.block, "always": self.always, "block_ads": self.block_ads})
+        json!({"version": 2, "ask": self.ask, "allow": self.allow, "block": self.block, "always": self.always, "block_ads": self.block_ads})
     }
 
     pub fn load() -> Self {
@@ -74,5 +79,18 @@ impl Config {
 
     pub fn save(&self) -> Result<(), String> {
         write(&home().join("settings.json"), &serde_json::to_string_pretty(&self.json()).unwrap()).map_err(|e| format!("Settings could not be saved: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_ask_about_logins() {
+        let old = Config::from(&json!({"ask": ["send"]}));
+        assert_eq!(old.ask, ["send", "login"]);
+        let off = Config { ask: vec!["send".into()], ..old };
+        assert_eq!(Config::from(&off.json()), off);
     }
 }

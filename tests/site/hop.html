@@ -1,0 +1,17 @@
+<!doctype html>
+<title>Hop</title>
+<h1>Hop</h1>
+<a id="go">Go</a>
+<button id="script">Script</button>
+<button id="sized">Sized</button>
+<form id="form" method="post" target="_blank"><button id="post">Post</button></form>
+<script>
+  const q = location.search.slice(1);
+  const fresh = q.startsWith('new?');
+  const to = fresh ? q.slice(4) : q;
+  document.getElementById('go').href = to;
+  document.getElementById('form').action = to;
+  if (fresh) document.getElementById('go').target = '_blank';
+  document.getElementById('script').onclick = () => window.open(to, '_blank', 'noopener');
+  document.getElementById('sized').onclick = () => window.open(to, 'sized', 'width=400,height=300');
+</script>
