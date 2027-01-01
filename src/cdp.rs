@@ -1,3 +1,4 @@
+use crate::wire;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -101,65 +102,18 @@ impl Cdp {
         });
     }
 
-    fn frame(&self, r: &mut BufReader<TcpStream>) -> std::io::Result<Vec<u8>> {
-        let mut msg = Vec::new();
-        loop {
-            let mut h = [0u8; 2];
-            r.read_exact(&mut h)?;
-            let len = match h[1] & 127 {
-                126 => {
-                    let mut b = [0; 2];
-                    r.read_exact(&mut b)?;
-                    u16::from_be_bytes(b) as u64
-                }
-                127 => {
-                    let mut b = [0; 8];
-                    r.read_exact(&mut b)?;
-                    u64::from_be_bytes(b)
-                }
-                n => n as u64,
-            };
-            let at = msg.len();
-            match h[0] & 15 {
-                8 => return Err(std::io::ErrorKind::ConnectionAborted.into()),
-                9 | 10 => {
-                    let mut p = vec![0; len as usize];
-                    r.read_exact(&mut p)?;
-                    if h[0] & 15 == 9 {
-                        self.write(10, &p);
-                    }
-                    continue;
-                }
-                _ => {
-                    msg.resize(at + len as usize, 0);
-                    r.read_exact(&mut msg[at..])?;
-                }
-            }
-            if h[0] & 128 != 0 {
-                return Ok(msg);
-            }
-        }
+    pub fn frame(&self, r: &mut BufReader<TcpStream>) -> std::io::Result<Vec<u8>> {
+        wire::message(r, |p| self.write(10, p))
     }
 
     fn write(&self, op: u8, data: &[u8]) {
-        let mut b = Vec::with_capacity(data.len() + 14);
-        b.push(128 | op);
-        match data.len() {
-            n if n < 126 => b.push(128 | n as u8),
-            n if n < 65536 => {
-                b.push(254);
-                b.extend((n as u16).to_be_bytes());
-            }
-            n => {
-                b.push(255);
-                b.extend((n as u64).to_be_bytes());
-            }
-        }
-        b.extend([0; 4]);
-        b.extend(data);
-        if self.out.lock().unwrap().write_all(&b).is_err() {
+        if self.out.lock().unwrap().write_all(&wire::pack(op, data, true)).is_err() {
             self.alive.store(false, Ordering::SeqCst);
         }
+    }
+
+    pub fn raw(&self, data: &[u8]) {
+        self.write(1, data);
     }
 
     pub fn send(&self, sid: &str, method: &str, params: Value) -> u64 {
@@ -168,7 +122,7 @@ impl Cdp {
         id
     }
 
-    fn post(&self, id: u64, sid: &str, method: &str, params: Value) {
+    pub fn post(&self, id: u64, sid: &str, method: &str, params: Value) {
         let mut m = json!({"id": id, "method": method, "params": params});
         if !sid.is_empty() {
             m["sessionId"] = sid.into();

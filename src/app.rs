@@ -1,4 +1,4 @@
-use crate::{cli, config, ipc, safety};
+use crate::{config, ipc, safety};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Galley, Id, Key, Pos2, Rect, Response, ScrollArea, Sense, Stroke,
     StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, ViewportCommand, WidgetInfo, WidgetType, pos2, text::LayoutJob, text::TextWrapping, vec2,
@@ -87,7 +87,7 @@ fn receive(link: &Link, mut v: Value) {
             l.fresh = true;
         }
         Some("frame") => {
-            let Some(d) = v["data"].as_str().map(cli::base64) else { return };
+            let Some(d) = v["data"].as_str().map(crate::codec::decode) else { return };
             let Ok(i) = image::load_from_memory(&d) else { return };
             let i = i.to_rgb8();
             let c = ColorImage::from_rgb([i.width() as usize, i.height() as usize], &i);
