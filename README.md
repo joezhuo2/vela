@@ -56,8 +56,12 @@ claude mcp add -s user vela -- "C:\path\to\vela.exe" mcp
 | **[Many steps per call](docs/tools.md#steps)** | A whole form, or "click until gone" for a Load more button, is one call |
 | **[Real browser](docs/features.md#pace)** | Your Chrome, your connection, natural input and a pause between pages on the same site |
 | **[You take over](docs/features.md#sign-ins-and-human-checks)** | Sign-ins, second steps and human checks are handed to you, then the agent goes on |
-| **[Approvals](docs/safety.md)** | Opening a site you use, buying, sending, deleting, passwords and uploads wait for your yes |
+| **[Approvals](docs/safety.md)** | Opening a site you use, buying, sending, deleting, passwords, uploads and changing requests wait for your yes |
 | **[Parallel sessions](docs/features.md#sessions)** | Each agent has its own tabs, and can be isolated from your logins |
+| **[Other ways to read](docs/features.md#other-ways-to-read)** | Markdown, fields as JSON, links, forms, PDF, full-page pictures and network records |
+| **[Requests under control](docs/features.md#requests-size-and-proxy)** | Block, change or answer requests, and set the window size or proxy, per session |
+| **[Saved secrets](docs/safety.md#saved-secrets)** | An agent fills a password by its name and never sees it |
+| **[Playwright and Puppeteer](docs/features.md#playwright-and-puppeteer)** | Connect your scripts to a session of their own, apart from your tabs |
 | **[Flows](docs/features.md#flows)** | Save the steps that worked under a name and run them again with new values |
 | **[The window](docs/features.md#the-window)** | Every session with a live view and a log of each step |
 

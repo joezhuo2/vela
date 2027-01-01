@@ -15,11 +15,16 @@ form:
 - After a step, the agent gets only the lines that changed.
 - Long pages come one screen at a time.
 - Frames, shadow DOM, hover menus and open dialogs are read too.
-- `look` can also return one element, lines with some words, plain text, a picture, or the result of read-only JavaScript.
+- A list or box that scrolls by itself has a ref too, with how far it is scrolled.
+- `look` can also return one element, lines with some words, a picture, or the result of read-only JavaScript.
+
+## Other ways to read
+
+`look` also gives a page or a part of it as Markdown, HTML, links, forms or metadata, and picks fields into JSON from a small description. It can save a PDF, a picture of the whole page, or a HAR file with the session's requests. All are in [tools.md](tools.md#look).
 
 ## Steps
 
-Before a click, Vela scrolls to the element, waits until it stops moving and checks that nothing covers it. After typing, it checks what the field now holds. A step that fails stops the rest and says why.
+Before a click, Vela scrolls to the element, waits until it stops moving and checks that nothing covers it. If the page moves at the last moment, the click is held back and tried again, so it does not land on something else. In a list that redraws itself, a ref stays with its row. After typing, it checks what the field now holds. A step that fails stops the rest and says why.
 
 One call can hold many steps, such as a whole form. All steps and targets are in [tools.md](tools.md).
 
@@ -53,6 +58,25 @@ When a page wants a sign-in, the agent is told to ask you. A human check that do
 ## Sessions
 
 Each agent gets its own session with its own tabs. Sessions share your logins, but ask before they open a site from your own browser. An isolated session starts with none and forgets everything at the end.
+
+## Requests, size and proxy
+
+`open` takes these for one session:
+
+- **Rules** that block, change or answer requests. Blocking is free; changing and answering need your yes.
+- **Window size**, such as `390x844` for a phone layout.
+- **Proxy**, only for isolated sessions.
+
+## Playwright and Puppeteer
+
+`vela connect` asks you once, then prints an address that works until you stop the command:
+
+```js
+const browser = await chromium.connectOverCDP(address)
+const browser = await puppeteer.connect({ browserWSEndpoint: address })
+```
+
+Scripts get an isolated session of their own: none of your logins, tabs or other sessions. Blocked sites stay blocked. Uploads and downloads do not work here, and Selenium is not supported.
 
 ## Flows
 

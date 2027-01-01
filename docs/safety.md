@@ -2,7 +2,7 @@
 
 ## Approvals
 
-These wait for you in the window: opening a site you use yourself, buying, sending or posting, deleting, typing passwords or card numbers, uploading files. You can turn each off in Settings. "Always here" remembers a yes for one site, but never for buying.
+These wait for you in the window: opening a site you use yourself, buying, sending or posting, deleting, typing passwords or card numbers, uploading files, changing what a site sends or gets, connecting a script. You can turn each off in Settings. "Always here" remembers a yes for one site, but never for buying.
 
 Vela decides from the words and fields around a button.
 
@@ -24,6 +24,18 @@ Vela remembers which sites you opened in [your own browser](features.md#your-bro
 ## Blocked and allowed sites
 
 Blocked sites never open for an agent. If you list allowed sites, agents can only open those. Your own tabs are not limited.
+
+## Saved secrets
+
+`vela secret add <name> <site>` asks for a value and saves it, encrypted for your Windows account. An agent then fills it by its name.
+
+- It works only on that site, and only in password, code and card fields.
+- The agent never gets the value. It is taken out of everything Vela returns and logs, and the page cannot be read with JavaScript, as HTML or as a PDF until it loads another page.
+- The site itself gets the value, as with any password.
+
+## Scripts
+
+A script that uses `vela connect` is asked about once, not for each click. It cannot reach your tabs or logins, but it can do anything on the sites it opens.
 
 ## Page text
 
