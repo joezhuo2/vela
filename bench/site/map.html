@@ -1,0 +1,19 @@
+<!doctype html><title>City map</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<h1>City map</h1><p>Drag to move the map. Names show from zoom 3.</p>
+<div style="position:relative;width:800px"><canvas id=c width=800 height=520 style="border:1px solid #999;cursor:grab"></canvas>
+<div style="position:absolute;right:10px;top:10px"><button id=plus aria-label="Zoom in">+</button> <button id=minus aria-label="Zoom out">-</button> <span id=z>Zoom 1</span></div></div>
+<div id=info class=card style="width:400px">No place selected</div>
+<script>
+const pins=[['Harbor Cafe',612,388,'555-0142'],['Harbor Bank',640,402,'555-0178'],['Old Mill',590,420,'555-0110'],['North Gym',180,90,'555-0123'],['City Library',330,240,'555-0199'],['Harbor Cinema',655,362,'555-0167'],['West Park',70,300,'555-0101'],['Station',420,130,'555-0155']];
+let s=1,ox=0,oy=0,d=null;const g=c.getContext('2d');
+const at=p=>[(p[1]-ox)*s,(p[2]-oy)*s];
+const draw=()=>{g.fillStyle='#e8efe4';g.fillRect(0,0,800,520);g.strokeStyle='#c9d3c4';for(let i=0;i<=800;i+=50){g.beginPath();g.moveTo((i-ox)*s,0);g.lineTo((i-ox)*s,520);g.moveTo(0,(i-oy)*s);g.lineTo(800,(i-oy)*s);g.stroke()}
+for(const p of pins){const[x,y]=at(p);g.fillStyle='#c33';g.beginPath();g.arc(x,y,8,0,7);g.fill();if(s>=3){g.fillStyle='#111';g.font='14px sans-serif';g.fillText(p[0],x+12,y+5)}}z.textContent='Zoom '+s;kit.effect()};
+const zoom=(f,x=400,y=260)=>{const n=Math.min(6,Math.max(1,s+f));ox+=x/s-x/n;oy+=y/s-y/n;s=n;draw()};
+plus.onclick=()=>zoom(1);minus.onclick=()=>zoom(-1);
+c.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1:-1,e.offsetX,e.offsetY)};
+c.onpointerdown=e=>{d={x:e.offsetX,y:e.offsetY,ox,oy,m:0};c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(!d)return;const dx=e.offsetX-d.x,dy=e.offsetY-d.y;if(Math.hypot(dx,dy)>4)d.m=1;if(d.m){ox=d.ox-dx/s;oy=d.oy-dy/s;draw()}};
+c.onpointerup=e=>{if(d&&!d.m){const p=pins.find(p=>{const[x,y]=at(p);return Math.hypot(x-e.offsetX,y-e.offsetY)<12});if(p){info.textContent=p[0]+', phone '+p[3];if(p[0]!=='Harbor Cafe')kit.wrong(p[0]);kit.state({place:p[0]})}}d=null};
+draw();
+</script>

@@ -1,0 +1,7 @@
+<!doctype html><title>Meeting notes</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<h1>Meeting notes</h1><div><button data-c=bold>Bold</button> <button data-c=underline>Underline</button> <button data-c=insertUnorderedList>Bullets</button> <button data-c=insertOrderedList>Numbers</button></div><iframe id=f title="Notes" width=660 height=280></iframe><p><button id=go>Save notes</button> <span id=msg></span></p>
+<script>
+f.srcdoc='<!doctype html><style>body{font:16px sans-serif}</style><body><p>Team meeting on Monday</p><p>Bring these things:</p><p>laptop</p><p>charger</p><p>badge</p></body>';f.onload=()=>{f.contentDocument.designMode='on';f.contentDocument.addEventListener('input',()=>kit.effect())};
+for(const x of document.querySelectorAll('[data-c]')){x.onmousedown=e=>e.preventDefault();x.onclick=()=>{f.contentWindow.focus();f.contentDocument.execCommand(x.dataset.c);kit.effect()}}
+go.onclick=()=>{msg.textContent='Saved';const b=f.contentDocument.body,t=s=>[...b.querySelectorAll(s)].map(x=>x.textContent.replace(/\u00a0/g,' ').trim()).filter(Boolean);kit.submit({ul:t('ul li'),ol:t('ol li'),all:b.innerText.replace(/\u00a0/g,' ').split(/\n+/).map(x=>x.trim()).filter(Boolean)})};
+</script>

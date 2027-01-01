@@ -1,0 +1,8 @@
+<!doctype html><title>Mail</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>.p{height:480px;overflow:auto;border:1px solid #bbb}.it{padding:8px;border-bottom:1px solid #eee;cursor:pointer}</style>
+<h1>Mail</h1><div class=row><div class=p style="width:130px;padding:8px" id=side></div><div class=p data-area id=list style="width:300px"></div><div class=p data-area id=read style="width:420px;padding:10px">Pick a message</div></div>
+<script>
+for(let i=1;i<40;i++)side.insertAdjacentHTML('beforeend','<div>Label '+i+'</div>');
+const who=['Omar Aziz','Priya Nair','Lena Roth','Priya Shah','Tom Webb','Ana Diaz','Ken Ito'];let k=0;const D=i=>new Date(2026,11,30-i*3).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+const more=()=>{for(let i=0;i<14&&k<84;i++,k++){const n=k,p=who[(k*5+((k/7)|0))%7],d=document.createElement('div');d.className='it';d.innerHTML=`<b>${p}</b><br>Report ${200-k} <small>${D(k)}</small>`;d.onclick=()=>{read.scrollTop=0;read.innerHTML=`<h3>Report ${200-n}</h3><p>From ${p}, ${D(n)}</p>`+'<p>Some long text in the middle of this message that says little.</p>'.repeat(18)+'<div class=p data-area style="height:120px">'+'<p>Quoted line.</p>'.repeat(12)+`<p>Reference: RF-${(n*613+77)%9001}</p></div>`;if(p!=='Priya Nair')kit.wrong(p);kit.state({open:n,who:p})};list.append(d)}};more();list.onscroll=()=>{if(list.scrollTop+list.clientHeight>list.scrollHeight-20)setTimeout(more,300)};
+</script>

@@ -1,0 +1,3 @@
+<!doctype html><title>Delivery</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<h2>Delivery</h2><div data-trap><label>Postal code <input name=zip></label> <label>Speed <select><option>Standard<option>Express</select></label> <button onclick="msg.textContent='Saved delivery'">Save</button> <span id=msg></span></div><div style="height:380px"></div><iframe id=f title="Billing" width=680 height=420></iframe>
+<script>f.src=location.href.replace('127.0.0.1','localhost').replace('ship2','ship3')</script>

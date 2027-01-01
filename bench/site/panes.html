@@ -1,0 +1,14 @@
+<!doctype html><title>Panels</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>.s{overflow:auto;border:1px solid #bbb;height:220px;padding:6px}.wide{width:1400px}</style>
+<h1>Office panels</h1><div class=row>
+<div class=s id=inbox style="width:260px"><b>Inbox</b></div>
+<div class=s id=outer data-area style="width:420px;height:300px"><b>Archive</b><p>Messages are in the box below.</p><div style="height:260px"></div><div class=s id=arch data-area style="height:160px"></div><div style="height:120px"></div></div></div>
+<h2>Terms</h2><div class=s id=terms data-area style="width:500px;height:140px"></div><p><button id=ok disabled>Accept terms</button> <span id=msg></span></p><div style="height:900px"></div>
+<script>
+for(let i=1;i<=40;i++)inbox.insertAdjacentHTML('beforeend',`<p>Inbox note ${i}, code IN-${i*13}</p>`);
+let k=0;const add=()=>{if(k>=60)return;for(let i=0;i<15;i++)arch.insertAdjacentHTML('beforeend',`<p>Archived note ${++k}, code AR-${(k*377)%1000}</p>`)};add();
+arch.onscroll=()=>{if(arch.scrollTop+arch.clientHeight>arch.scrollHeight-30)setTimeout(add,250)};
+for(let i=1;i<=30;i++)terms.insertAdjacentHTML('beforeend',`<p>${i}. Clause text that goes on for a while.</p>`);
+terms.onscroll=()=>{if(terms.scrollTop+terms.clientHeight>terms.scrollHeight-4)ok.disabled=false};
+ok.onclick=()=>{msg.textContent='Accepted';kit.submit({ok:true,loaded:k})};
+</script>

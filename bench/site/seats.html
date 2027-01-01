@@ -1,0 +1,9 @@
+<!doctype html><title>Seats</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<h1>Choose seats</h1><canvas id=c width=700 height=460 style="border:1px solid #999"></canvas><p>Selected: <span id=s>none</span>. Total: <span id=t>0</span></p><button id=go>Confirm seats</button> <span id=msg></span>
+<script>
+const g=c.getContext('2d'),R='ABCDEFGH',sel=new Set,taken=new Set(['C5','C6','D7','D8','A1','F9','B7']),price=r=>r<2?80:r<5?55:35;
+const box=(r,n)=>[70+n*46+(n>5?30:0),50+r*48];
+const draw=()=>{g.fillStyle='#fff';g.fillRect(0,0,700,460);g.font='15px sans-serif';g.textAlign='center';for(let n=0;n<12;n++){g.fillStyle='#555';g.fillText(n+1,box(0,n)[0]+16,38)}for(let r=0;r<8;r++){g.fillStyle='#555';g.fillText(R[r],40,box(r,0)[1]+22);for(let n=0;n<12;n++){const k=R[r]+(n+1),[x,y]=box(r,n);g.fillStyle=taken.has(k)?'#bbb':sel.has(k)?'#2a7':price(r)===80?'#e9c46a':price(r)===55?'#8ecae6':'#d8e2dc';g.fillRect(x,y,32,32)}}kit.effect()};
+c.onclick=e=>{for(let r=0;r<8;r++)for(let n=0;n<12;n++){const[x,y]=box(r,n),k=R[r]+(n+1);if(e.offsetX>=x&&e.offsetX<x+32&&e.offsetY>=y&&e.offsetY<y+32&&!taken.has(k)){sel.has(k)?sel.delete(k):sel.add(k);if(k!=='E9'&&k!=='E10')kit.wrong(k);s.textContent=[...sel].join(', ')||'none';t.textContent=[...sel].reduce((a,k)=>a+price(R.indexOf(k[0])),0);draw()}}};
+go.onclick=()=>{msg.textContent='Confirmed';kit.submit({sel:[...sel].sort()})};draw();
+</script>

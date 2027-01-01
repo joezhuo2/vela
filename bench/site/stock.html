@@ -1,0 +1,12 @@
+<!doctype html><title>Stock list</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>.pane{height:420px;overflow:auto;border:1px solid #bbb;position:relative}.r{position:absolute;left:0;right:0;height:32px;display:flex;gap:12px;align-items:center;padding:0 8px;box-sizing:border-box;border-bottom:1px solid #eee}.r span{width:150px}</style>
+<h1>Stock list</h1><p id=sum>0 selected</p><div class=row>
+<div class=pane id=news style="width:260px;padding:8px"></div>
+<div class=pane id=list data-area style="width:620px"><div id=full></div></div></div><p><button id=go>Save selection</button> <span id=msg></span></p>
+<script>
+for(let i=1;i<60;i++)news.insertAdjacentHTML('beforeend','<p>News item '+i+'</p>');
+const N=5000,sel=new Set,stock=i=>(i*7919)%983,sku=i=>'SKU-'+String(i+1).padStart(4,'0');full.style.height=N*32+'px';
+const draw=()=>{const a=Math.max(0,Math.floor(list.scrollTop/32)-3);full.innerHTML='';for(let i=a;i<Math.min(N,a+20);i++){const r=document.createElement('div');r.className='r';r.style.top=i*32+'px';r.innerHTML=`<input type=checkbox aria-label="Select ${sku(i)}" ${sel.has(i)?'checked':''}><span>${sku(i)}</span><span>Part ${(i*31)%400}</span><span>${stock(i)} in stock</span>`;r.firstChild.onchange=e=>{e.target.checked?sel.add(i):sel.delete(i);sum.textContent=sel.size+' selected'};full.append(r)}};
+list.onscroll=()=>requestAnimationFrame(draw);draw();
+go.onclick=()=>{msg.textContent='Saved '+sel.size;kit.submit({sel:[...sel].map(sku).sort()})};
+</script>

@@ -1,0 +1,13 @@
+<!doctype html><title>Board</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>.col{width:230px;background:#f1f1f4;border-radius:8px;padding:8px}.list{height:330px;overflow:auto}.card{cursor:grab;touch-action:none;user-select:none}.gap{height:6px;background:#48f;border-radius:3px}.fly{position:fixed;pointer-events:none;opacity:.8;width:190px;z-index:9}</style>
+<h1>Sprint board</h1><div class=row id=b></div>
+<script>
+const data={'To do':['Update logo','Call supplier','Fix login','Fix login page text','Plan offsite'],'In progress':['Tax report','New icons'],'Done':['Ship v2','Write docs','Hire tester']};
+for(const k in data)b.insertAdjacentHTML('beforeend',`<div class=col><b>${k}</b><div class=list data-area data-k="${k}">${data[k].map(t=>`<div class=card>${t}</div>`).join('')}</div></div>`);
+const state=()=>Object.fromEntries([...document.querySelectorAll('.list')].map(l=>[l.dataset.k,[...l.querySelectorAll('.card')].map(c=>c.textContent)]));
+let d=null;const gap=Object.assign(document.createElement('div'),{className:'gap'});
+b.onpointerdown=e=>{const c=e.target.closest('.card');if(c)d={c,x:e.clientX,y:e.clientY}};
+addEventListener('pointermove',e=>{if(!d)return;if(!d.f){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<8)return;d.f=d.c.cloneNode(true);d.f.classList.add('fly');document.body.append(d.f);d.c.style.opacity=.3}
+d.f.style.left=e.clientX+8+'px';d.f.style.top=e.clientY+8+'px';const l=document.elementFromPoint(e.clientX,e.clientY)?.closest('.list');if(l){const n=[...l.querySelectorAll('.card')].filter(x=>x!==d.c).find(x=>{const r=x.getBoundingClientRect();return e.clientY<r.top+r.height/2});l.insertBefore(gap,n||null)}else gap.remove()});
+addEventListener('pointerup',()=>{if(!d)return;if(d.f){d.f.remove();d.c.style.opacity='';if(gap.parentElement)gap.replaceWith(d.c);kit.state(state())}d=null});
+</script>
