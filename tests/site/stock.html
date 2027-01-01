@@ -1,0 +1,7 @@
+<!doctype html><title>Stock</title><h1>Stock</h1><div id=v style="height:300px;width:420px;overflow:auto;position:relative;border:1px solid"><div style="height:60000px"></div></div><p id=said></p>
+<div id=w style="height:120px;width:300px;overflow:auto;border:1px solid"><div style="width:1500px;height:80px">Wide <button style="margin-left:1200px" onclick="said.textContent='Far right'">Edge</button></div></div>
+<script>
+const draw=()=>{v.querySelectorAll('.r').forEach(x=>x.remove());const f=Math.floor(v.scrollTop/30);
+for(let i=f;i<Math.min(2000,f+11);i++){const d=document.createElement('div');d.className='r';d.style=`position:absolute;top:${i*30}px;height:30px`;d.innerHTML=`Part ${i} <button onclick="said.textContent='Ordered ${i}'">Order</button>`;v.append(d)}};
+v.onscroll=draw;draw()
+</script>

@@ -1,0 +1,3 @@
+<!doctype html><title>Letter</title><button id=bold onmousedown="event.preventDefault()" onclick="document.execCommand('bold')">Bold</button>
+<div id=ed contenteditable role=textbox aria-label=Letter style="border:1px solid;padding:10px;width:400px"><p>Dear Ada,</p><p>The meeting is on Monday at noon.</p><p>Bye</p></div>
+<p>Result: <span id=o></span></p><script>new MutationObserver(()=>o.textContent=ed.innerHTML.replace(/<(\/?)/g,'($1').replace(/>/g,')')).observe(ed,{subtree:true,childList:true,characterData:true})</script>
