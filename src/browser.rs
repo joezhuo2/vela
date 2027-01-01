@@ -88,6 +88,7 @@ pub struct Browser {
     pub cdp: Arc<Cdp>,
     pages: Mutex<Pages>,
     creating: Mutex<()>,
+    me: std::sync::Weak<Self>,
     main: String,
     tabs: Mutex<HashMap<String, Arc<Tab>>>,
     opened: Condvar,
@@ -175,7 +176,7 @@ impl Browser {
             }),
         );
         let main = cdp.call("", "Target.getBrowserContexts", json!({}))?["defaultBrowserContextId"].as_str().unwrap_or("").to_owned();
-        let b = Arc::new(Self { cdp: cdp.clone(), pages: Mutex::default(), creating: Mutex::default(), main, tabs: Mutex::default(), opened: Condvar::new(), gate, pid });
+        let b = Arc::new_cyclic(|me| Self { me: me.clone(), cdp: cdp.clone(), pages: Mutex::default(), creating: Mutex::default(), main, tabs: Mutex::default(), opened: Condvar::new(), gate, pid });
         let _ = slot.set(Arc::downgrade(&b));
         for t in cdp.call("", "Target.getTargets", json!({}))?["targetInfos"].as_array().into_iter().flatten() {
             if t["type"] == "page" && b.away(t["targetId"].as_str().unwrap_or("")) {
@@ -184,6 +185,11 @@ impl Browser {
         }
         b.downloads(false);
         cdp.call("", "Target.setDiscoverTargets", json!({"discover": true}))?;
+        cdp.call(
+            "",
+            "Target.setAutoAttach",
+            json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{"type": "page"}, {"exclude": true}]}),
+        )?;
         Ok(b)
     }
 
@@ -209,6 +215,10 @@ impl Browser {
         p.all.iter().filter(|t| self.alive() && !p.agents.contains(&t.id)).cloned().collect()
     }
 
+    pub fn sort(&self, urls: &[String]) {
+        self.pages.lock().unwrap().all.sort_by_key(|t| urls.iter().position(|u| *u == t.url).unwrap_or(usize::MAX));
+    }
+
     pub fn bounds(&self, target: &str) -> Value {
         self.window(target)["bounds"].clone()
     }
@@ -220,9 +230,10 @@ impl Browser {
     }
 
     pub fn browse(&self, url: &str, saved: &[String], place: &Value) -> Result<(), String> {
-        if self.yours().iter().any(|t| !t.private) {
+        if let Some(t) = self.yours().iter().rfind(|t| !t.private) {
             win::raise(self.pid);
             if !url.is_empty() {
+                self.cdp.call("", "Target.activateTarget", json!({"targetId": t.id}))?;
                 let id = self.page(url, json!({}))?;
                 if self.away(&id) {
                     self.cdp.call("", "Target.closeTarget", json!({"targetId": id}))?;
@@ -281,6 +292,32 @@ impl Browser {
         self.tabs.lock().unwrap().get(sid).cloned()
     }
 
+    fn enable(&self, sid: &str) {
+        self.cdp.send(sid, "Page.enable", json!({}));
+        self.cdp.send(sid, "Network.enable", json!({"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}));
+        self.cdp.send(sid, "Fetch.enable", json!({"patterns": [{"resourceType": "Document"}]}));
+        self.cdp.send(sid, "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": [{"type": "iframe"}, {"exclude": true}]}));
+    }
+
+    fn adopt(&self, info: &Value, sid: String, notify: &Notify) {
+        let s = |k: &str| text(&info[k]).to_owned();
+        let t = Arc::new(Tab {
+            target: s("targetId"),
+            sid: sid.clone(),
+            opener: s("openerId"),
+            st: Mutex::new(TabState { url: s("url"), title: s("title"), mouse: (640.0, 400.0), ..Default::default() }),
+            cv: Condvar::new(),
+            making: Mutex::new(()),
+            cdp: self.cdp.clone(),
+            pid: self.pid,
+        });
+        self.tabs.lock().unwrap().insert(sid.clone(), t.clone());
+        self.enable(&sid);
+        self.cdp.send(&sid, "Runtime.runIfWaitingForDebugger", json!({}));
+        notify(Event::TabOpened(t));
+        self.opened.notify_all();
+    }
+
     fn event(&self, sid: &str, method: &str, p: &Value, notify: &Notify) {
         let s = |v: &Value| v.as_str().unwrap_or("").to_owned();
         match method {
@@ -301,15 +338,12 @@ impl Browser {
                 let agent = {
                     let mut g = self.pages.lock().unwrap();
                     g.all.push(Own { id: id.clone(), url: s(&i["url"]), private: i["browserContextId"] != self.main.as_str() });
-                    let agent = g.agents.contains(text(&i["openerId"]));
-                    if agent {
+                    if g.agents.contains(text(&i["openerId"])) {
                         g.agents.insert(id.clone());
                     }
-                    agent
+                    g.agents.contains(&id)
                 };
-                if agent {
-                    self.cdp.send("", "Target.attachToTarget", json!({"targetId": id, "flatten": true}));
-                } else {
+                if !agent {
                     notify(Event::Yours);
                 }
                 return;
@@ -327,32 +361,33 @@ impl Browser {
             }
             "Target.attachedToTarget" => {
                 let (info, new) = (&p["targetInfo"], s(&p["sessionId"]));
-                let enable = |sid: &str| {
-                    self.cdp.send(sid, "Page.enable", json!({}));
-                    self.cdp.send(sid, "Network.enable", json!({"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}));
-                    self.cdp.send(sid, "Fetch.enable", json!({"patterns": [{"resourceType": "Document"}]}));
-                    self.cdp.send(
-                        sid,
-                        "Target.setAutoAttach",
-                        json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": [{"type": "iframe"}, {"exclude": true}]}),
-                    );
-                };
                 if info["type"] == "page" && sid.is_empty() {
-                    let t = Arc::new(Tab {
-                        target: s(&info["targetId"]),
-                        sid: new.clone(),
-                        opener: s(&info["openerId"]),
-                        st: Mutex::new(TabState { url: s(&info["url"]), title: s(&info["title"]), mouse: (640.0, 400.0), ..Default::default() }),
-                        cv: Condvar::new(),
-                        making: Mutex::new(()),
-                        cdp: self.cdp.clone(),
-                        pid: self.pid,
+                    let sure = {
+                        let mut g = self.pages.lock().unwrap();
+                        if g.agents.contains(text(&info["openerId"])) {
+                            g.agents.insert(s(&info["targetId"]));
+                        }
+                        g.agents.contains(text(&info["targetId"]))
+                    };
+                    if sure {
+                        return self.adopt(info, new, notify);
+                    }
+                    let Some(b) = self.me.upgrade() else { return };
+                    let (info, notify) = (info.clone(), notify.clone());
+                    std::thread::spawn(move || {
+                        let wait = b.creating.lock().unwrap();
+                        let agent = b.pages.lock().unwrap().agents.contains(text(&info["targetId"]));
+                        drop(wait);
+                        if agent {
+                            b.adopt(&info, new, &notify);
+                        } else {
+                            b.cdp.send(&new, "Runtime.runIfWaitingForDebugger", json!({}));
+                            b.cdp.send("", "Target.detachFromTarget", json!({"sessionId": new}));
+                        }
                     });
-                    self.tabs.lock().unwrap().insert(new.clone(), t.clone());
-                    enable(&new);
-                    notify(Event::TabOpened(t));
-                    self.opened.notify_all();
-                } else if info["type"] == "iframe"
+                    return;
+                }
+                if info["type"] == "iframe"
                     && let Some(t) = self.tab(sid)
                 {
                     let mut st = t.st.lock().unwrap();
@@ -361,7 +396,7 @@ impl Browser {
                     st.kids.insert(f, new.clone());
                     drop(st);
                     self.tabs.lock().unwrap().insert(new.clone(), t);
-                    enable(&new);
+                    self.enable(&new);
                 }
                 return;
             }
@@ -528,7 +563,6 @@ impl Browser {
             self.pages.lock().unwrap().agents.insert(id.clone());
             id
         };
-        self.cdp.call("", "Target.attachToTarget", json!({"targetId": id, "flatten": true}))?;
         let find = |m: &HashMap<String, Arc<Tab>>| m.values().find(|t| t.target == id).cloned();
         let (map, _) = self.opened.wait_timeout_while(self.tabs.lock().unwrap(), Duration::from_secs(10), |m| self.alive() && find(m).is_none()).unwrap();
         let t = find(&map).ok_or("Chrome did not open a tab")?;

@@ -25,11 +25,11 @@ pub struct Config {
 }
 
 pub const KINDS: [(&str, &str); 6] = [
-    ("login", "Opening sites you use in your own browser"),
+    ("login", "Opening sites you use yourself"),
     ("purchase", "Buying or paying"),
     ("send", "Sending, posting or submitting"),
     ("delete", "Deleting or cancelling"),
-    ("password", "Typing passwords and card numbers"),
+    ("password", "Passwords and card numbers"),
     ("upload", "Uploading files"),
 ];
 

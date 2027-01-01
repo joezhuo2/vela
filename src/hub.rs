@@ -403,7 +403,7 @@ impl Hub {
                     .then(|| self.sessions.lock().unwrap().values().find(|s| s.d.lock().unwrap().tabs.iter().any(|x| x.target == t.opener)).cloned())
                     .flatten();
                 let Some(s) = s else { return };
-                let stopped = self.may(Some(&s), &t.url()).err();
+                let stopped = self.allowed(&s, &t.url()).err();
                 let held = {
                     let mut d = s.d.lock().unwrap();
                     if let (Some(why), None) = (&stopped, &d.held) {
@@ -473,6 +473,7 @@ impl Hub {
             return Ok(x.clone());
         }
         let cfg = self.cfg.lock().unwrap().clone();
+        let tabs = self.mine.lock().unwrap().tabs.clone();
         let n = {
             let me = self.me.clone();
             browser::launch(&cfg, self.notify(), Arc::new(move |t, u, main| {
@@ -493,6 +494,7 @@ impl Hub {
                 h.may(s.as_ref(), u)
             }))?
         };
+        n.sort(&tabs);
         *b = Some(n.clone());
         Ok(n)
     }
@@ -623,8 +625,15 @@ impl Hub {
         Ok(t)
     }
 
+    fn allowed(&self, s: &Arc<Session>, url: &str) -> Result<(), String> {
+        if web(url) {
+            safety::url_ok(&self.cfg.lock().unwrap(), url)?;
+        }
+        self.may(Some(s), url)
+    }
+
     fn guard(&self, s: &Arc<Session>, t: &Arc<Tab>, url: &str) -> Result<(), String> {
-        self.may(Some(s), url).inspect_err(|_| {
+        self.allowed(s, url).inspect_err(|_| {
             let _ = t.navigate("about:blank");
         })
     }

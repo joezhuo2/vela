@@ -430,6 +430,7 @@ impl App {
             }
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical));
             if let Some(n) = self.state["asks"][0]["session"].as_str().map(str::to_owned).or_else(|| self.sessions().iter().find(|s| waiting(s)).map(|s| text(s, "name").to_owned())) {
+                self.adding = false;
                 self.choose(&n);
             }
         }
