@@ -24,13 +24,15 @@ pub struct Config {
     pub block_ads: bool,
 }
 
-pub const KINDS: [(&str, &str); 6] = [
+pub const KINDS: [(&str, &str); 8] = [
     ("login", "Opening sites you use yourself"),
     ("purchase", "Buying or paying"),
     ("send", "Sending, posting or submitting"),
     ("delete", "Deleting or cancelling"),
     ("password", "Passwords and card numbers"),
     ("upload", "Uploading files"),
+    ("rewrite", "Changing what a site sends or gets"),
+    ("connect", "Programs that control a session"),
 ];
 
 impl Default for Config {
@@ -44,8 +46,10 @@ impl Config {
         let d = Self::default();
         let list = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>());
         let mut ask = list("ask").unwrap_or(d.ask);
-        if v["version"].is_null() && !ask.iter().any(|a| a == "login") {
-            ask.push("login".into());
+        for (k, since) in [("login", 2), ("rewrite", 3), ("connect", 3)] {
+            if v["version"].as_u64().unwrap_or(1) < since && !ask.iter().any(|a| a == k) {
+                ask.push(k.into());
+            }
         }
         Self {
             ask,
@@ -62,7 +66,7 @@ impl Config {
     }
 
     pub fn json(&self) -> Value {
-        json!({"version": 2, "ask": self.ask, "allow": self.allow, "block": self.block, "always": self.always, "block_ads": self.block_ads})
+        json!({"version": 3, "ask": self.ask, "allow": self.allow, "block": self.block, "always": self.always, "block_ads": self.block_ads})
     }
 
     pub fn load() -> Self {
@@ -87,9 +91,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn old_settings_ask_about_logins() {
+    fn old_settings_ask_about_new_kinds() {
         let old = Config::from(&json!({"ask": ["send"]}));
-        assert_eq!(old.ask, ["send", "login"]);
+        assert_eq!(old.ask, ["send", "login", "rewrite", "connect"]);
+        assert_eq!(Config::from(&json!({"version": 2, "ask": []})).ask, ["rewrite", "connect"]);
         let off = Config { ask: vec!["send".into()], ..old };
         assert_eq!(Config::from(&off.json()), off);
     }

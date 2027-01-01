@@ -5,7 +5,9 @@
   const ROLES = new Set('button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' '));
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE', 'svg', 'SVG', 'OPTION', 'OPTGROUP', 'DATALIST']);
   const FIELDS = 'button,a[href],input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],[onclick],[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=textbox]';
-  const clean = s => (s || '').replace(/[\u{E0000}-\u{E007F}\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '').replace(/\s+/g, ' ').trim();
+  const strip = s => (s || '').replace(/[\u{E0000}-\u{E007F}\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '');
+  const clean = s => strip(s).replace(/\s+/g, ' ').trim();
+  const hushed = new WeakSet();
   const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
   const editable = el => el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable);
 
@@ -15,12 +17,39 @@
     return i;
   };
 
+  const words = n => {
+    const out = [], w = document.createTreeWalker(n, 4);
+    for (let s = 0; s < 300 && w.nextNode();) { out.push(w.currentNode.data); s += w.currentNode.data.trim().length; }
+    return clean(out.join(' ')).slice(0, 300);
+  };
+  const around = el => {
+    const own = words(el);
+    for (let n = el.parentElement, d = 0; n && n !== document.body && d < 6; n = n.parentElement, d++) {
+      const t = words(n).replace(own, ' ').trim();
+      if (t) return t;
+    }
+    return '';
+  };
+  const marks = s => new Set(s.toLowerCase().split(/[^\p{L}\p{N}.,:]+/u).map(w => w.replace(/^[.,:]+|[.,:]+$/g, '')).filter(w => /\p{L}/u.test(w) || /^\d{3,}$/.test(w)));
+  const alike = (a, b) => { const x = marks(a), y = marks(b); return x.size ? [...x].filter(w => y.has(w)).length / x.size : a === b ? 1 : 0; };
+  const best = (list, score) => {
+    const l = list.map(x => [x, score(x)]).filter(x => x[1] > 0.5).sort((a, b) => b[1] - a[1]);
+    return l.length && (l.length === 1 || l[0][1] > l[1][1]) ? l[0][0] : null;
+  };
+
   const again = (el, r, n) => {
-    if (!idOf.has(el) && pool) {
-      const old = pool.get(r + '|' + n)?.shift();
-      if (old) { idOf.set(el, old); els.get(old).w = new WeakRef(el); }
+    const l = !idOf.has(el) && pool?.get(r + '|' + n);
+    if (l?.length) {
+      const near = l.some(i => els.get(i).c) && around(el);
+      const old = near ? best(l, i => alike(els.get(i).c || '', near)) : l[0];
+      if (old) { l.splice(l.indexOf(old), 1); idOf.set(el, old); els.get(old).w = new WeakRef(el); }
     }
     return id(el);
+  };
+  const twins = () => {
+    const by = new Map();
+    for (const e of els.values()) if (e.n && e.w.deref()?.isConnected) by.set(e.r + '|' + e.n, [...(by.get(e.r + '|' + e.n) || []), e]);
+    for (const l of by.values()) for (const e of l) e.c = l.length > 1 ? around(e.w.deref()) : '';
   };
   const reuse = () => {
     pool = new Map();
@@ -125,7 +154,7 @@
     } else if (c.tagName === 'INPUT' && c.type === 'file') {
       if (c.files.length) out.push('= "' + [...c.files].map(f => f.name).join(', ') + '"');
     } else if ((c.tagName === 'INPUT' && r !== 'button') || c.tagName === 'TEXTAREA') {
-      if (c.value) out.push(c.type === 'password' ? '= (hidden)' : '= "' + cut(clean(c.value), 80) + '"');
+      if (c.value) out.push(c.type === 'password' || hushed.has(c) ? '= (hidden)' : '= "' + cut(clean(c.value), 80) + '"');
     } else if (editable(c)) {
       const t = clean(c.innerText); if (t) out.push('= "' + cut(t, 80) + '"');
     }
@@ -272,6 +301,11 @@
       }
       const h = /^H([1-6])$/.exec(tag)?.[1] || (el.getAttribute('role') === 'heading' && (el.getAttribute('aria-level') || 2));
       if (h) { flush(); put('#'.repeat(+h), c.d, v); kids(el, k); if (cur && cur.p.length === 1) cur = null; flush(); return; }
+      if (o.refs && r.height > 60 && r.width > 100 && !hid && el !== document.scrollingElement && el !== document.body && ((el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(cs.overflowY)) || (el.scrollWidth > el.clientWidth + 80 && /auto|scroll/.test(cs.overflowX)))) {
+        flush();
+        const of = Math.ceil(el.scrollHeight / el.clientHeight);
+        lines.push([c.d, `[${o.p}e${id(el)} scroll area${of > 1 ? `, screen ${Math.floor(el.scrollTop / el.clientHeight) + 1} of ${of}` : ''}${el.scrollWidth > el.clientWidth + 80 ? ', more to the side' : ''}]`, v ? 1 : 0, 0]);
+      }
       const land = LROLE[el.getAttribute('role')] || LAND[tag];
       if (land && !hid) {
         flush();
@@ -306,19 +340,127 @@
   };
   const vis2 = el => el.getBoundingClientRect().width > 20 && seen(el);
 
+  const middle = () => {
+    const c = document.querySelector('main,[role=main]') || document.querySelector('article');
+    return c && c.innerText.length > document.body.innerText.length * 0.4 ? c : document.body;
+  };
+
+  const markdown = i => {
+    const root = i ? get(i) : middle(), raw = [];
+    if (!root) return '';
+    const flat = s => s.replace(/\s+/g, ' ').trim();
+    const mark = (s, m) => s.trim() ? s.replace(/^(\s*)([\s\S]*?)(\s*)$/, `$1${m}$2${m}$3`) : s;
+    const kids = n => [...(n.shadowRoot ? n.shadowRoot.childNodes : n.tagName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes({ flatten: true }) : n.childNodes)].map(go).join('');
+    const go = n => {
+      if (n.nodeType === 3) return strip(n.data).replace(/\s+/g, ' ');
+      const t = n.tagName;
+      if (n.nodeType !== 1 || SKIP.has(t) || /^(INPUT|SELECT|TEXTAREA|BUTTON|CANVAS|VIDEO|AUDIO)$/.test(t)) return '';
+      const cs = getComputedStyle(n), r = n.getBoundingClientRect();
+      if (cs.display === 'none' || cs.visibility !== 'visible' || cs.opacity === '0' || parseFloat(cs.fontSize) < 2) return '';
+      if (cs.display !== 'contents' && (r.width <= 1 || r.height <= 1) && cs.overflow !== 'visible') return '';
+      if (t === 'BR') return '\n';
+      if (t === 'HR') return '\n\n---\n\n';
+      if (t === 'IMG') return clean(n.alt) && /^http/.test(n.currentSrc || n.src) ? `![${clean(n.alt)}](${n.currentSrc || n.src})` : '';
+      if (t === 'IFRAME') return r.width < 20 || r.height < 20 ? '' : `\n\n\u0001${id(n)}\u0001\n\n`;
+      if (t === 'PRE') return `\n\n\u0002${raw.push('```\n' + strip(n.innerText).replace(/\n$/, '') + '\n```') - 1}\u0002\n\n`;
+      if (t === 'UL' || t === 'OL') {
+        let k = (n.start || 1) - 1;
+        return '\n\n' + [...n.children].map(c => c.tagName === 'LI' ? [t === 'OL' ? ++k + '. ' : '- ', go(c)] : ['', go(c)]).filter(x => x[1].trim())
+          .map(([m, x]) => m + x.trim().replace(/\n{2,}/g, '\n').replace(/\n/g, '\n' + ' '.repeat(m.length))).join('\n') + '\n\n';
+      }
+      if (t === 'TABLE' && !n.querySelector('table') && n.rows[0]?.cells.length > 1) {
+        const rows = [...n.rows].map(w => '| ' + [...w.cells].map(c => flat(go(c)).replace(/\|/g, '\\|')).join(' | ') + ' |');
+        rows.splice(1, 0, '|' + ' --- |'.repeat(n.rows[0].cells.length));
+        return '\n\n' + (n.caption ? flat(n.caption.innerText) + '\n\n' : '') + rows.join('\n') + '\n\n';
+      }
+      const s = kids(n), h = /^H([1-6])$/.exec(t);
+      if (h) return flat(s) ? `\n\n${'#'.repeat(h[1])} ${flat(s)}\n\n` : '';
+      if (t === 'A') { const x = flat(s).replace(/#+ /g, ''); return x && /^(https?|mailto):/.test(n.href) ? `[${x}](${n.href})` : s; }
+      if (t === 'CODE' || t === 'KBD') return mark(s, '`');
+      if (t === 'STRONG' || t === 'B') return mark(s, '**');
+      if (t === 'EM' || t === 'I') return mark(s, '*');
+      if (t === 'BLOCKQUOTE') return '\n\n' + s.trim().replace(/\n{3,}/g, '\n\n').replace(/^/gm, '> ') + '\n\n';
+      if (/^(inline|ruby|contents)$/.test(cs.display)) return s;
+      return cs.display.startsWith('inline') ? ` ${s} ` : `\n\n${s.trim()}\n\n`;
+    };
+    return go(root).replace(/[ \t]+\n/g, '\n').replace(/(\S)[ \t]{2,}/g, '$1 ').replace(/\)\[/g, ') [').replace(/\n\n +(?! *([-*]|\d+\.) )/g, '\n\n').replace(/\n{3,}/g, '\n\n').trim()
+      .replace(/\u0002(\d+)\u0002/g, (_, k) => raw[k]);
+  };
+
+  const extract = (fields, i) => {
+    const read = (f, el) => {
+      if (!el) return null;
+      if (f.fields) return all(f.fields, el);
+      if (!f.attr) return clean(el.innerText ?? el.textContent);
+      if (f.attr === 'value' && (el.type === 'password' || hushed.has(el))) return null;
+      return /^(href|src|action)$/.test(f.attr) && el.hasAttribute(f.attr) && typeof el[f.attr] === 'string' ? el[f.attr] : el.getAttribute(f.attr);
+    };
+    const all = (fs, root) => Object.fromEntries(Object.entries(fs).map(([k, v]) => {
+      const f = typeof v === 'string' ? { selector: v } : v || {};
+      let found;
+      try { found = f.selector ? [...root.querySelectorAll(f.selector)] : [root]; } catch { throw `${k}: "${f.selector}" is not a CSS selector`; }
+      return [k, f.all ? found.map(e => read(f, e)) : read(f, found[0])];
+    }));
+    try { return { got: all(fields, i ? get(i) : document.documentElement) }; } catch (e) { return { err: e + '' }; }
+  };
+
+  const meta = () => {
+    const out = { title: clean(document.title), url: location.href, lang: document.documentElement.lang || undefined, canonical: document.querySelector('link[rel=canonical]')?.href, meta: {}, data: [] };
+    for (const m of document.querySelectorAll('meta[content]')) {
+      const k = m.getAttribute('property') || m.getAttribute('name') || m.getAttribute('itemprop');
+      if (k && !/csrf|token|nonce|verif|viewport|theme-color/i.test(k)) out.meta[k] ??= cut(clean(m.content), 500);
+    }
+    for (const s of document.querySelectorAll('script[type="application/ld+json"]')) try { out.data.push(JSON.parse(s.textContent)); } catch { }
+    return out;
+  };
+
+  const links = i => {
+    const out = new Map();
+    for (const a of (i ? get(i) : document).querySelectorAll('a[href]')) if (/^(https?|mailto|tel):/.test(a.href) && !out.has(a.href)) out.set(a.href, name(a));
+    return [...out].map(([u, t]) => (t ? t + ' | ' : '') + u);
+  };
+
+  const html = i => {
+    const copy = document.implementation.createHTMLDocument('').importNode(i ? get(i) : document.documentElement, true);
+    for (const e of [copy, ...copy.querySelectorAll('input')]) if (e.type === 'password' || /cc-|one-time|password/.test(e.autocomplete || '')) e.removeAttribute('value');
+    return copy.outerHTML;
+  };
+
+  const forms = p => {
+    const out = [], by = new Map();
+    for (const e of document.querySelectorAll('input,select,textarea,button')) by.set(e.form, [...(by.get(e.form) || []), e]);
+    for (const [f, list] of by) {
+      if (!f && list.every(e => e.tagName === 'BUTTON')) continue;
+      const a = k => f.getAttribute(k) || '';
+      out.push(f ? `form ${clean(a('name') || a('id') || a('aria-label'))} ${(a('method') || 'get').toUpperCase()} ${new URL(a('action') || location.href, location.href).href}`.replace(/ +/g, ' ') : 'fields outside a form');
+      for (const e of list) {
+        const k = e.getAttribute('name');
+        if (e.type === 'hidden') { out.push(` hidden name=${k}`); continue; }
+        const r = role(e), n = name(e), i = again(e, r, n), more = [];
+        Object.assign(els.get(i), { r, n });
+        if (k) more.push('name=' + k);
+        for (const x of ['type', 'pattern', 'min', 'max', 'maxlength', 'accept', 'autocomplete']) if (e.getAttribute(x) && e.tagName !== 'BUTTON') more.push(x + '=' + e.getAttribute(x));
+        if (e.required) more.push('required');
+        if (e.disabled) more.push('disabled');
+        if (e.tagName === 'SELECT') more.push('options: ' + [...e.options].slice(0, 30).map(o => cut(clean(o.label), 30)).join(' | ') + (e.options.length > 30 ? ` | …${e.options.length - 30} more` : ''));
+        out.push(` [${p}e${i} ${r}${n ? ' ' + n : ''}] ${more.join(' ')}`.trimEnd());
+      }
+    }
+    return out;
+  };
+  const hush = i => { const e = get(i), c = e?.tagName === 'LABEL' && e.control ? e.control : e; if (c) { hushed.add(c); hidden.push(new WeakRef(c)); } };
+  const hidden = [];
+  const exposed = () => hidden.some(r => { const e = r.deref(); return e?.isConnected && e.value && e.type !== 'password' && seen(e); });
+
   const snap = o => {
     const m = !o.all && !o.on && modal();
     const root = o.on ? get(o.on) : m || document.body;
     if (!root) return { url: location.href, title: document.title, lines: [], modal: false, y: 0, h: 0, vh: innerHeight, sig: {} };
     const de = document.scrollingElement || document.documentElement;
-    let start = root;
-    if (o.main) {
-      const c = document.querySelector('main,[role=main]') || document.querySelector('article');
-      if (c && c.innerText.length > document.body.innerText.length * 0.4) start = c;
-    }
+    const start = o.main ? middle() : root;
     if (o.refs) reuse();
     const lines = walk(start, o);
-    if (o.refs && !o.on) prune();
+    if (o.refs && !o.on) { prune(); twins(); }
     return { url: location.href, title: clean(document.title), lines, modal: !!m, y: Math.round(de.scrollTop), h: de.scrollHeight, vh: innerHeight, sig: document.body ? signals() : {} };
   };
 
@@ -352,6 +494,14 @@
     return out;
   };
 
+  const query = (sel, root) => {
+    const m = /^(.*?):has-text\((["'])(.*?)\2\)(.*)$/.exec(sel);
+    if (!m) return [...root.querySelectorAll(sel)];
+    const has = [...root.querySelectorAll(m[1].trim() || '*')].filter(e => clean(e.innerText).toLowerCase().includes(m[3].toLowerCase()));
+    const rest = m[4].trim(), inner = has.filter(e => !has.some(x => x !== e && e.contains(x)));
+    return rest ? [...new Set(inner.flatMap(e => query(rest[0] === '>' ? ':scope ' + rest : rest, e)))] : inner;
+  };
+
   const locate = (r, nm, css) => {
     const want = nm.toLowerCase(), list = all().filter(e => !r || role(e) === r);
     const names = list.map(e => name(e).toLowerCase());
@@ -359,7 +509,7 @@
     if (!hit.length && want) hit = list.filter((_, i) => names[i].startsWith(want));
     if (!hit.length && want.length > 2) hit = list.filter((_, i) => names[i].includes(want));
     if (hit.length > 1) hit = hit.filter(e => !hit.some(x => x !== e && e.contains(x)));
-    if (!hit.length && !r && /^[#.\[]|^[a-z]+[#.\[]|\s>\s/i.test(nm)) try { hit = [...document.querySelectorAll(nm)].filter(seen); } catch { }
+    if (!hit.length && !r && /^[#.\[]|^[a-z]+[#.\[]|\s>\s|:[a-z-]+\(/i.test(nm)) try { hit = query(nm, document).filter(seen); } catch { }
     if (!hit.length && want && !ROLES.has(r)) hit = plain(want);
     if (hit.length !== 1 && css) {
       try { const c = document.querySelectorAll(css); if (c.length === 1 && (!hit.length ? !want : hit.includes(c[0]))) hit = [c[0]]; } catch { }
@@ -378,10 +528,11 @@
     const e = els.get(i);
     if (!e) return null;
     const el = e.w.deref();
-    if (el && el.isConnected) return el;
+    if (el && el.isConnected && !(e.c && !alike(e.c, around(el)))) return el;
     if (e.r && e.n) {
       const same = all().filter(x => role(x) === e.r && name(x) === e.n);
-      if (same.length === 1) { e.w = new WeakRef(same[0]); idOf.set(same[0], i); return same[0]; }
+      const hit = e.c ? best(same, x => alike(e.c, around(x))) : same.length === 1 ? same[0] : null;
+      if (hit) { e.w = new WeakRef(hit); idOf.set(hit, i); return hit; }
     }
     return null;
   };
@@ -407,9 +558,9 @@
       disabled: !!c.disabled || c.getAttribute('aria-disabled') === 'true',
       submit: !!f && ((c.tagName === 'BUTTON' && c.type === 'submit') || (c.tagName === 'INPUT' && /^(submit|image)$/.test(c.type))),
       card: q('[autocomplete^=cc-],[name*=cardnumber i],[name*=cvc i],[name*=cvv i]') || /cc-|cardnumber|cvc|cvv/i.test((c.autocomplete || '') + (c.name || '')),
-      form: q('textarea,input[type=email],input[type=tel],input[type=file]'), edit: editable(el),
+      form: q('textarea,input[type=email],input[type=tel],input[type=file]'), edit: el.isContentEditable,
       checked: c.checked ?? (c.getAttribute('aria-checked') === 'true'),
-      value: c.type === 'password' ? '' : (c.value ?? (el.isContentEditable ? el.innerText : '')) + '',
+      value: c.type === 'password' || hushed.has(c) ? '' : (c.value ?? (el.isContentEditable ? el.innerText : '')) + '',
     };
   };
   const info = i => { const el = get(i); return el ? about(el) : null; };
@@ -468,20 +619,54 @@
   };
 
   let shot = null;
+  const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
   const arm = i => {
-    const a = { el: get(i), hit: false }, f = () => { a.hit = true; };
+    const a = { i, el: get(i), hit: false }, f = e => {
+      if (a.hit) return;
+      const t = e.composedPath()[0], now = get(i) || (a.el?.isConnected ? a.el : null);
+      const ours = !!now && [now, now.control, ...(now.labels || [])].some(x => x && under(x, t));
+      const inside = ours || (!!now && [...now.getClientRects()].some(r => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom));
+      if (e.type === 'pointerdown' && !inside) a.stop = true;
+      if (a.stop) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (e.type !== 'click') return;
+      a.hit = ours || (!now && !a.el);
+      if (!a.hit && !(now && under(t, now))) a.other = t;
+    };
     shot?.off(); shot = a;
-    a.off = () => removeEventListener('click', f, true);
-    addEventListener('click', f, true);
+    a.off = () => PRESS.forEach(k => removeEventListener(k, f, true));
+    PRESS.forEach(k => addEventListener(k, f, true));
   };
-  const missed = () => { const a = shot; if (!a) return false; shot = null; a.off(); return !a.hit && !!a.el && !a.el.isConnected; };
+  const missed = () => {
+    const a = shot;
+    if (!a) return false;
+    shot = null; a.off();
+    if (a.stop) return 'moved';
+    if (a.other && !a.el?.isConnected) return (a.other.closest?.('a,button,[role]') || a.other).tagName.toLowerCase() + ' "' + cut(name(a.other), 60) + '"';
+    return !a.hit && !!a.el && !a.el.isConnected && !!get(a.i);
+  };
 
   const focus = i => {
     const el = get(i); if (!el) return false;
-    el.focus({ preventScroll: true });
-    if (el.isContentEditable) { const s = getSelection(); s.selectAllChildren(el); } else if (el.select) el.select();
+    let host = el;
+    while (host.isContentEditable && host.parentElement?.isContentEditable) host = host.parentElement;
+    host.focus({ preventScroll: true });
+    if (el.isContentEditable) getSelection().selectAllChildren(el); else if (el.select) el.select();
     const a = el.getRootNode().activeElement;
-    return a === el || under(el, a);
+    return a === host || under(host, a);
+  };
+  const choose = (i, t) => {
+    const el = get(i);
+    if (!el || !focus(i)) return false;
+    const list = [], w = document.createTreeWalker(el, 4);
+    let all = '';
+    while (w.nextNode()) { list.push([w.currentNode, all.length]); all += w.currentNode.data.replace(/\u00a0/g, ' '); }
+    const at = all.indexOf(t);
+    if (at < 0 || !t) return false;
+    const spot = k => { const [n, s] = list.findLast(x => x[1] <= k); return [n, k - s]; };
+    const r = document.createRange(), [a, x] = spot(at), [b, y] = spot(at + t.length - 1);
+    r.setStart(a, x); r.setEnd(b, y + 1);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    return true;
   };
   const set = (i, v) => {
     const el = get(i); if (!el) return '';
@@ -542,13 +727,21 @@
   const see = i => { const el = get(i); if (el) { const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) el.scrollIntoView({ block: 'nearest', behavior: 'instant' }); } };
   const ready = i => { const el = get(i); return !!el && seen(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true'; };
   const size = () => document.body.innerText.length + ':' + document.scrollingElement.scrollHeight;
-  const scroll = (i, dy) => {
+  const scroll = async (i, by, side, part) => {
     let el = i ? get(i) : null;
-    while (el && !(el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+    const rolls = e => side ? e.scrollWidth > e.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(e).overflowX) : e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY);
+    if (el && !rolls(el)) {
+      const inside = [...el.querySelectorAll('*')].filter(rolls);
+      if (inside.length === 1) el = inside[0];
+    }
+    while (el && !rolls(el)) el = el.parentElement;
     el ||= document.scrollingElement;
-    const b = el.scrollTop; el.scrollBy({ top: dy * (el === document.scrollingElement ? innerHeight : el.clientHeight), behavior: 'instant' });
-    return Math.round(el.scrollTop - b);
+    const root = el === document.scrollingElement, k = side ? 'scrollLeft' : 'scrollTop';
+    const view = side ? (root ? innerWidth : el.clientWidth) : root ? innerHeight : el.clientHeight, full = side ? el.scrollWidth : el.scrollHeight, was = el[k];
+    el.scrollTo({ [side ? 'left' : 'top']: part ? by * (full - view) : was + by * view, behavior: 'instant' });
+    await Promise.race([new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise(r => setTimeout(r, 1000))]);
+    return { moved: Math.round(el[k] - was), root, at: Math.floor(el[k] / view) + 1, of: Math.ceil(full / view) };
   };
 
-  globalThis.__v = { id, snap, locate, info, point, focus, set, pick, quiet, enter, has, box, off, over, see, scroll, ready, size, at, node: get, signals, change, idle, arm, missed };
+  globalThis.__v = { id, snap, locate, info, point, focus, set, pick, quiet, enter, has, box, off, over, see, scroll, ready, size, at, node: get, signals, change, idle, arm, missed, choose, markdown, extract, meta, links, html, forms, hush, exposed };
 })()
