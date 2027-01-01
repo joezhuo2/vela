@@ -41,6 +41,14 @@ impl Page {
         }
     }
 
+    pub fn text(url: String, title: String, lines: Vec<String>) -> Self {
+        let cut = |l: String| {
+            let c: Vec<char> = l.chars().collect();
+            if c.len() <= 1500 { vec![l] } else { c.chunks(1500).map(|x| x.iter().collect()).collect() }
+        };
+        Self { url, title, lines: lines.into_iter().flat_map(cut).collect(), seen: vec![], modal: false, y: 0, h: 0, vh: 0, sig: Value::Null }
+    }
+
     pub fn head(&self) -> String {
         let pos = if self.h > self.vh + 50 && self.vh > 0 { format!(" (screen {} of {})", self.y / self.vh + 1, (self.h + self.vh - 1) / self.vh) } else { String::new() };
         format!("{} | {}{pos}", self.title, self.url)

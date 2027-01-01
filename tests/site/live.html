@@ -1,0 +1,7 @@
+<!doctype html><title>Live prices</title><h1>Live prices</h1><table><tbody id=b></tbody></table><p id=said></p>
+<script>
+const names=['ACME','Borel','Cantor','Dirac','Euler'];let n=0,k=0;
+const draw=()=>{n++;const l=names.map((_,i)=>names[(i+n)%names.length]);
+b.innerHTML=l.map((x,i)=>`<tr><td>${x}</td><td>${(n*7+i*13)%90}.${n%10}</td><td><button onclick="said.textContent='Watching ${x} '+(++k)">Watch</button></td></tr>`).join('')};
+draw();setInterval(draw,700)
+</script>

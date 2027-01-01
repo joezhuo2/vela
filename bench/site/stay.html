@@ -1,0 +1,14 @@
+<!doctype html><title>Book a stay</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>.f{border:1px solid #999;border-radius:6px;padding:8px 12px;width:220px;cursor:pointer}#pop{position:absolute;background:#fff;border:1px solid #999;border-radius:8px;padding:12px;box-shadow:0 6px 24px #0003;z-index:5}.m{display:inline-block;vertical-align:top;margin:0 10px}.g{display:grid;grid-template-columns:repeat(7,32px)}.g div{height:30px;text-align:center;line-height:30px;cursor:pointer;border-radius:4px}.g .x{color:#bbb;text-decoration:line-through;cursor:default}.g .s{background:#36c;color:#fff}.g .w{color:#888;cursor:default}</style>
+<h1>Book a stay</h1><div class=row><div class=f id=a>Check-in: pick a date</div><div class=f id=o>Check-out: pick a date</div><div class=f style="cursor:default">Guests <span id=less role=button style="cursor:pointer">−</span> <b id=n>1</b> <span id=moreg role=button style="cursor:pointer">+</span></div></div>
+<div id=pop hidden></div><p style="margin-top:380px"><button id=go>Reserve room</button> <span id=msg></span></p>
+<script>
+const M='January February March April May June July August September October November December'.split(' ');let v=new Date(2027,0,1),s=[null,null],w=0,g=1;
+const iso=d=>d&&d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const month=f=>{const y=f.getFullYear(),m=f.getMonth();let h=`<div class=m><b>${M[m]} ${y}</b><div class=g>${['Mo','Tu','We','Th','Fr','Sa','Su'].map(x=>`<div class=w>${x}</div>`).join('')}${'<div class=w></div>'.repeat((f.getDay()+6)%7)}`;for(let i=1;i<=new Date(y,m+1,0).getDate();i++){const d=new Date(y,m,i),no=i%11===0;h+=`<div data-d=${iso(d)} class="${no?'x':''} ${s.some(q=>iso(q)===iso(d))?'s':''}">${i}</div>`}return h+'</div></div>'};
+const draw=()=>{pop.innerHTML=`<div style="display:flex;justify-content:space-between"><span role=button id=prev style="cursor:pointer">‹</span><span role=button id=next style="cursor:pointer">›</span></div>`+month(v)+month(new Date(v.getFullYear(),v.getMonth()+1,1));prev.onclick=()=>{v.setMonth(v.getMonth()-1);draw()};next.onclick=()=>{v.setMonth(v.getMonth()+1);draw()}};
+const open=i=>{w=i;pop.hidden=false;draw()};a.onclick=e=>{e.stopPropagation();open(0)};o.onclick=e=>{e.stopPropagation();open(1)};
+pop.onclick=e=>{e.stopPropagation();const d=e.target.dataset.d;if(!d||e.target.classList.contains('x'))return;s[w]=new Date(d+'T00:00');a.textContent='Check-in: '+(iso(s[0])||'pick a date');o.textContent='Check-out: '+(iso(s[1])||'pick a date');if(w===0){w=1;draw()}else pop.hidden=true};
+document.onclick=()=>pop.hidden=true;less.onclick=()=>n.textContent=g=Math.max(1,g-1);moreg.onclick=()=>n.textContent=++g;
+go.onclick=()=>{msg.textContent=s[0]&&s[1]&&s[1]>s[0]?'Reserved, code '+(s[0].getDate()*7+s[1].getDate()*31+g):'Pick valid dates';kit.submit({from:iso(s[0]),to:iso(s[1]),guests:g})};
+</script>

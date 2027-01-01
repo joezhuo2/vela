@@ -1,0 +1,7 @@
+<!doctype html><title>Club card</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<h1>Link your club card</h1><p>Each box is its own secure field.</p><div id=b></div><p><button id=go>Link card</button> <span id=msg></span></p>
+<script>
+const v={};for(const[k,l]of[['a','Member number'],['b','Valid until'],['c','Branch']]){const o=location.href.replace('127.0.0.1','localhost').replace('club.html','club2.html')+'#'+k+','+l;b.insertAdjacentHTML('beforeend',`<div>${l}<br><iframe src="${o}" title="Secure field" width=320 height=62 style="border:0"></iframe></div>`)}
+onmessage=e=>{if(e.data.k)v[e.data.k]=e.data.v};
+go.onclick=()=>{const ok=/^\d{4} \d{4} \d{4}$/.test(v.a||'')&&/^\d\d \/ \d\d$/.test(v.b||'')&&v.c;msg.textContent=ok?'Linked, receipt CC-'+v.a.slice(-4)+v.c.length:'Check the fields';kit.submit({...v})};
+</script>

@@ -1,0 +1,10 @@
+<!doctype html><title>Letter</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>#e{border:1px solid #aaa;padding:12px;min-height:220px;width:640px}</style>
+<h1>Letter editor</h1><div><button data-c=bold><b>B</b></button> <button data-c=italic><i>I</i></button> <button data-c=h2>Heading</button> <button data-c=ul>List</button></div>
+<div id=e contenteditable=true role=textbox aria-label="Letter body"><p>Order update</p><p>Your order is urgent and ships on Friday. Please keep the invoice.</p><p>Write to us with any question.</p></div>
+<p><button id=save>Save letter</button> <span id=msg></span></p>
+<script>
+document.execCommand('defaultParagraphSeparator',false,'p');
+for(const x of document.querySelectorAll('[data-c]')){x.onmousedown=e=>e.preventDefault();x.onclick=()=>{const c=x.dataset.c;c==='h2'?document.execCommand('formatBlock',false,'h2'):document.execCommand(c==='ul'?'insertUnorderedList':c);kit.effect()}}
+save.onclick=()=>{msg.textContent='Saved';const t=s=>[...e.querySelectorAll(s)].map(x=>x.textContent.replace(/\u00a0/g,' ').trim()).filter(Boolean);kit.submit({h:t('h2'),bold:t('b,strong,[style*="font-weight"]'),p:t('p,div'),all:e.innerText.replace(/\u00a0/g,' ').split(/\n+/).map(x=>x.trim()).filter(Boolean)})};
+</script>

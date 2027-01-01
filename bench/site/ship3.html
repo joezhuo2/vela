@@ -1,0 +1,6 @@
+<!doctype html><title>Billing</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<h2>Billing</h2><div style="height:300px;overflow:auto" data-area><div style="height:260px">Scroll down for the form.</div>
+<p><label>Postal code <input id=zip></label></p><p><label>Speed <select id=sp><option>Standard<option>Express<option>Economy</select></label></p>
+<p>Insurance <span id=ins role=switch aria-checked=false tabindex=0 style="display:inline-block;width:40px;height:20px;background:#ccc;border-radius:10px;cursor:pointer"></span></p><p><button id=go>Save</button> <span id=msg></span></p></div>
+<script>ins.onclick=()=>{const v=ins.getAttribute('aria-checked')!=='true';ins.setAttribute('aria-checked',v);ins.style.background=v?'#3a3':'#ccc'};
+go.onclick=()=>{msg.textContent='Saved, number BL-'+(zip.value.length*111+sp.selectedIndex*7+(ins.getAttribute('aria-checked')==='true'?3:0));kit.submit({zip:zip.value,speed:sp.value,ins:ins.getAttribute('aria-checked')==='true'})}</script>

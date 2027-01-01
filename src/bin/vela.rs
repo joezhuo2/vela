@@ -5,10 +5,7 @@ fn main() {
     let code = match args.first().map(String::as_str) {
         None | Some("app") => i32::from(ipc::spawn_app().is_err()),
         Some("hub") => i32::from(hub::run().is_err()),
-        Some("mcp") => {
-            mcp::run();
-            0
-        }
+        Some("mcp") => mcp::run(&args[1..]),
         Some(_) => cli::run(&args),
     };
     std::process::exit(code);

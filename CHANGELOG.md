@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.1.2] - 2027-01-01
+
+Fewer missed steps on hard pages, more ways to read a page, and a way in for Playwright and Puppeteer.
+
+### Added
+
+- **Other ways to read.** `look` gives a page or a part of it as Markdown, HTML, links, forms, metadata or cookie names, and picks fields into JSON.
+- **Files.** `look` saves a PDF, a picture of the whole page, or a HAR file of the session's requests without cookies, sign-in headers and bodies.
+- **Request rules.** Block, change or answer requests in one session. Changing and answering need your yes.
+- **Window size and proxy** per session, and `clear_cookies` for isolated sessions.
+- **Saved secrets.** `vela secret add` saves a password for one site, and an agent can fill it without seeing it.
+- **Playwright and Puppeteer.** `vela connect` gives a script a session of its own, without your logins or tabs.
+- **MCP over HTTP** with a token, and `--tools` to offer only some tools.
+- Scroll areas inside a page have a ref, and `scroll` goes to a place such as `80%`, sideways, or at a position.
+- `type` writes at the cursor, and `select` marks words in a text editor.
+- CSS targets take `:has-text("…")`, for a button in one row of a list.
+- Two approval switches in Settings: changing requests, and connecting a script.
+
+### Changed
+
+- The benchmark has harder tasks, a set that Vela is never tuned on, five runs per task, and counts of wrong steps.
+
+### Fixed
+
+- In a list that redraws itself, a ref could move to the same button in another row. It now stays with its row.
+- A click on something that moved at the last moment could land on what took its place. It is now held back and tried again.
+- A frame from another site inside another such frame was not read.
+- CSS targets with quotes, such as `[aria-label="Save"]`, were read as names.
+- Opening a page right after Chrome crashed could fail on a busy computer.
+
 ## [0.1.1] - 2027-01-01
 
 Use Vela as your own browser while agents work beside you.

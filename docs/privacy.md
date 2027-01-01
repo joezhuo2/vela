@@ -15,6 +15,9 @@ Everything is in `%LOCALAPPDATA%\vela`, or in the folder set by `VELA_HOME`:
 | `flows` | Saved flows |
 | `downloads` | Files that agents downloaded while your own browser was closed. Otherwise they go to Chrome's download folder |
 | `browser.json` | The open tabs and window place of your own browser, and the domains you visited in it. Not from incognito tabs |
+| `saved` | PDFs and network records that agents saved. Network records have no cookies, sign-in headers or bodies. Kept until you delete them |
+| `secrets.json` | [Saved secrets](safety.md#saved-secrets), encrypted for your Windows account |
+| `http.json` | The token for MCP over HTTP |
 | `settings.json`, `window.json` | Your settings, and the size and place of the window |
 | `hub.json`, `chrome.json` | How the parts of Vela find each other while running, with the connection token |
 

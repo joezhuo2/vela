@@ -1,0 +1,8 @@
+<!doctype html><title>Alarm</title><link rel=stylesheet href=base.css><script src=kit.js></script><h1>New alarm</h1><x-wheel id=d></x-wheel><p><button id=go>Set alarm</button> <span id=msg></span></p>
+<script>
+const M='Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '),pad=n=>String(n).padStart(2,'0');
+customElements.define('x-wheel',class extends HTMLElement{connectedCallback(){const r=this.attachShadow({mode:'open'}),cols=[['Day',[...Array(31)].map((_,i)=>pad(i+1))],['Month',M],['Year',[...Array(12)].map((_,i)=>2027+i+'')],['Hour',[...Array(24)].map((_,i)=>pad(i))],['Minute',[...Array(60)].map((_,i)=>pad(i))]];
+r.innerHTML='<style>.w{display:inline-block;margin-right:10px;text-align:center}.l{height:150px;width:70px;overflow-y:scroll;scroll-snap-type:y mandatory;border:1px solid #aaa;border-radius:8px;scrollbar-width:none}.l div{height:30px;line-height:30px;scroll-snap-align:center}.m{height:60px!important;scroll-snap-align:none!important}.on{font-weight:700;color:#36c}</style>';
+this.v={};for(const[n,o]of cols){const w=document.createElement('div');w.className='w';w.innerHTML=`<small>${n}</small><div class=l data-area><div class=m></div>${o.map(x=>`<div>${x}</div>`).join('')}<div class=m></div></div>`;r.append(w);const l=w.lastChild,mark=()=>{const i=Math.max(0,Math.min(o.length-1,Math.round(l.scrollTop/30)));this.v[n]=o[i];[...l.children].forEach((x,k)=>x.classList.toggle('on',k===i+1))};l.onscroll=mark;mark()}}});
+go.onclick=()=>{const v=d.v;msg.textContent=`Alarm ${v.Day} ${v.Month} ${v.Year}, ${v.Hour}:${v.Minute}`;kit.submit({...v})};
+</script>

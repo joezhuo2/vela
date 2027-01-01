@@ -1,0 +1,7 @@
+<!doctype html><title>Ticker</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>td{padding:4px 14px}</style><h1>Live prices</h1><p>Watching: <span id=w>nothing</span></p><table><tbody id=t data-ticks></tbody></table>
+<script>
+const names=['ACME','Borealis','Cobalt','Delta Foods','Evergreen','Fjord','Granite','Zeta','Ion','Juniper','Kite','Lumen'];let rows=names.map((n,i)=>({n,p:100+i*3})),watch=new Set,k=0;
+const draw=()=>{t.innerHTML='';for(const r of rows){const tr=document.createElement('tr');tr.innerHTML=`<td>${r.n}</td><td>${r.p.toFixed(2)}</td><td><button>${watch.has(r.n)?'Unwatch':'Watch'}</button></td>`;tr.querySelector('button').onclick=()=>{watch.has(r.n)?watch.delete(r.n):watch.add(r.n);if(r.n!=='ACME'&&r.n!=='Zeta')kit.wrong(r.n);w.textContent=[...watch].join(', ')||'nothing';kit.state({watch:[...watch].sort()});draw()};t.append(tr)}};
+setInterval(()=>{for(const r of rows)r.p+=Math.random()-.5;if(++k%6===0)rows.unshift(rows.pop());draw()},400);draw();
+</script>

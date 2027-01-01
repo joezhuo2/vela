@@ -4,43 +4,122 @@
 
 ```
 python bench/run.py mytag vela,chrome
-python bench/run.py mytag vela stars,form
+python bench/run.py mytag vela hard 2
+python bench/run.py mytag vela,chrome stars,form 5
 ```
 
-It needs a release build, Claude Code, and Chrome open with the Claude extension. It costs about $2 for all 15 tasks.
+It needs a release build, Claude Code, and Chrome open with the Claude extension. The last part picks tasks or a set, and the runs per task (5 if left out).
 
-## Results, December 29, 2026
-
-Claude Sonnet 5.6, one run per task. Seconds and thousands of tokens:
-
-| Task | Vela s | Chrome s | Vela tokens | Chrome tokens |
-|---|---|---|---|---|
-| stars: five-star books over two pages | 10 | 12 | 76 | 137 |
-| shop: search, quantity, cart total | 27 | 44 | 135 | 326 |
-| form: long form with date and pickers | 15 | 40 | 71 | 276 |
-| repo: three facts on GitHub | 13 | 22 | 107 | 180 |
-| widgets: async controls, frames, hover | 19 | 52 | 126 | 314 |
-| clothes: two cheapest into the cart | 13 | 46 | 90 | 287 |
-| quotes: count over pages, then look up | 9 | 13 | 93 | 127 |
-| laptops: press Load more to the end | 17 | 32 | 77 | 242 |
-| todo: add, edit, filter | 13 | 18 | 127 | 181 |
-| paper: facts on arXiv | 4 | 9 | 53 | 135 |
-| drop: drag, then a slider, in frames | 14 | 23 | 139 | 230 |
-| hockey: search a table | 6 | 11 | 53 | 126 |
-| table: sort by salary | 8 | 16 | 76 | 205 |
-| alert: shop with a JavaScript alert | 24 | 40 | 92 | 274 |
-| npm: package page | 22 | 34 | 93 | 276 |
-
-| | Vela | Chrome |
+| Set | Tasks | Used to tune Vela |
 |---|---|---|
-| Tuned on (11) | 154 s, 1.09 M, $0.37 | 311 s, 2.44 M, $1.11 |
-| Never seen before (4) | 60 s, 0.31 M, $0.17 | 101 s, 0.88 M, $0.37 |
+| `held` | 8 hard pages in `bench/site` | Never. Run once, after the last change |
+| `hard` | 9 hard pages in `bench/site` | Yes |
+| `web-unseen` | 4 public sites | No, but run before, in December 2026 |
+| `web` | 11 public sites | Yes |
+
+The pages in `bench/site` check themselves: a run counts only if the page ends in the right state and the answer is right. They also count wrong steps.
+
+## Results, January 1, 2027
+
+Claude Sonnet 5.6, five runs per task and browser, 320 runs in all. The range is the 95% interval for the success rate.
+
+| | Vela right | Chrome right | Vela s per run | Chrome s per run |
+|---|---|---|---|---|
+| Never tuned on, hard (8 tasks) | **40 of 40** (91 to 100%) | **33 of 40** (68 to 91%) | 28 | 61 |
+| Tuned on, hard (9) | 45 of 45 (92 to 100%) | 45 of 45 (92 to 100%) | 17 | 66 |
+| Public sites, not tuned on (4) | 20 of 20 (84 to 100%) | 20 of 20 (84 to 100%) | 14 | 30 |
+| Public sites, tuned on (11) | 55 of 55 (93 to 100%) | 55 of 55 (93 to 100%) | 19 | 47 |
+
+All 160 runs each: Vela 19.1 M tokens and $7.43, Chrome 47.0 M tokens and $19.95.
+
+> [!IMPORTANT]
+> Vela was more accurate only on the tasks it was never tuned on, and most of
+> that lead comes from one page, `lots`. On the other 24 tasks both were always
+> right, and Vela was faster and used fewer tokens.
+
+### Why Claude in Chrome failed
+
+| Runs | Task | What happened |
+|---|---|---|
+| 4 | `lots` | The list moved between the picture and the click: bids on the wrong lot, or without an amount |
+| 2 | `notes` | The page was right, but the answer left out that it said "Saved" |
+| 1 | `mail` | The answer was right, but it opened another message afterwards |
+
+The last three can be argued about. If they count as right, Chrome has 36 of 40.
+
+### Steps that went wrong
+
+| | Vela, never tuned on | Chrome, never tuned on | Vela, tuned on | Chrome, tuned on |
+|---|---|---|---|---|
+| Clicks on the wrong thing | 0 | 4 | 2 | 0 |
+| Clicks with no effect | 29 | 6 | 10 | 19 |
+| Wrong values sent | 2 | 0 | 0 | 0 |
+| Steps that returned an error | 48 | 21 | 5 | 28 |
+| Same step repeated | 0 | 3 | 0 | 2 |
+
+Vela made more failed steps than Chrome on the unseen pages, but recovered from all of them. Only the hard pages count wrong steps.
+
+## Never tuned on
+
+Seconds and thousands of tokens are means per run:
+
+| Task | Vela right | Chrome right | Vela s | Chrome s | Vela tokens | Chrome tokens |
+|---|---|---|---|---|---|---|
+| seats: pick two seats on a drawn map | 5 of 5 | 5 of 5 | 13 | 23 | 108 | 217 |
+| grid: one cell in a grid that scrolls both ways | 5 of 5 | 5 of 5 | 20 | 63 | 148 | 307 |
+| teams: drag people between lists | 5 of 5 | 5 of 5 | 25 | 51 | 167 | 321 |
+| notes: edit a note and make a bullet list | 5 of 5 | 3 of 5 | 30 | 27 | 180 | 214 |
+| alarm: wheels for date and time | 5 of 5 | 5 of 5 | 71 | 73 | 356 | 506 |
+| mail: the oldest message in a long list inside a panel | 5 of 5 | 4 of 5 | 30 | 113 | 178 | 729 |
+| club: a form two frames deep that formats while you type | 5 of 5 | 5 of 5 | 12 | 32 | 76 | 274 |
+| lots: bid in an auction that redraws and moves | 5 of 5 | 1 of 5 | 24 | 105 | 197 | 717 |
+
+## Tuned on
+
+| Task | Vela right | Chrome right | Vela s | Chrome s | Vela tokens | Chrome tokens |
+|---|---|---|---|---|---|---|
+| map: find a pin on a drawn map | 5 of 5 | 5 of 5 | 18 | 47 | 125 | 247 |
+| stock: two rows of a very long list | 5 of 5 | 5 of 5 | 22 | 98 | 173 | 383 |
+| board: drag cards between columns | 5 of 5 | 5 of 5 | 20 | 50 | 132 | 205 |
+| letter: format a letter | 5 of 5 | 5 of 5 | 19 | 86 | 128 | 280 |
+| stay: date range in a custom picker | 5 of 5 | 5 of 5 | 22 | 71 | 145 | 376 |
+| panes: load a list to its end inside a panel | 5 of 5 | 5 of 5 | 18 | 104 | 99 | 502 |
+| ship: a form three frames deep | 5 of 5 | 5 of 5 | 11 | 57 | 71 | 345 |
+| ticker: two rows of a table that reorders itself | 5 of 5 | 5 of 5 | 11 | 39 | 71 | 291 |
+| knobs: sliders to exact values | 5 of 5 | 5 of 5 | 15 | 44 | 114 | 259 |
+
+## Public sites
+
+| Task | Vela right | Chrome right | Vela s | Chrome s | Vela tokens | Chrome tokens |
+|---|---|---|---|---|---|---|
+| hockey: search a table | 5 of 5 | 5 of 5 | 7 | 15 | 54 | 135 |
+| table: sort by salary | 5 of 5 | 5 of 5 | 11 | 23 | 82 | 183 |
+| alert: shop with a JavaScript alert | 5 of 5 | 5 of 5 | 26 | 61 | 85 | 267 |
+| npm: package page | 5 of 5 | 5 of 5 | 10 | 22 | 57 | 210 |
+| stars: five-star books over two pages | 5 of 5 | 5 of 5 | 13 | 18 | 77 | 124 |
+| shop: search, quantity, cart total | 5 of 5 | 5 of 5 | 29 | 77 | 107 | 327 |
+| form: long form with date and pickers | 5 of 5 | 5 of 5 | 20 | 88 | 73 | 321 |
+| repo: three facts on GitHub | 5 of 5 | 5 of 5 | 17 | 45 | 98 | 215 |
+| widgets: async controls, frames, hover | 5 of 5 | 5 of 5 | 24 | 81 | 130 | 298 |
+| clothes: two cheapest into the cart | 5 of 5 | 5 of 5 | 21 | 73 | 101 | 269 |
+| quotes: count over pages, then look up | 5 of 5 | 5 of 5 | 14 | 33 | 94 | 181 |
+| laptops: press Load more to the end | 5 of 5 | 5 of 5 | 25 | 29 | 102 | 176 |
+| todo: add, edit, filter | 5 of 5 | 5 of 5 | 18 | 22 | 87 | 164 |
+| paper: facts on arXiv | 5 of 5 | 5 of 5 | 8 | 14 | 54 | 125 |
+| drop: drag, then a slider, in frames | 5 of 5 | 5 of 5 | 24 | 33 | 147 | 227 |
+
+The first four were not used for tuning.
+
+## What changed from 0.1.1
+
+On the hard pages 0.1.1 failed 2 of 4 runs of `ticker`, by losing track of rows that redraw, and needed many steps for `ship`, `letter` and `stock`. Each cause now has a page in `tests/site`.
 
 ## Limits
 
-- One run per task, so single rows are rough. The totals point clearly one way.
-- Both got every task right. These tasks do not show that Vela is more accurate, only that it is as accurate with less.
-- `table` and `npm` were first marked wrong for both because the expected answers in the script were outdated. The script was fixed, and both passed when run again.
+- The hard pages were written for this benchmark by Vela's author. The unseen ones are different pages, but of the same kinds as the tuned ones.
+- Five runs per task is still few: one task can move a whole row of the table.
+- Both browsers ran at the same time on one laptop, four runs at once. That slows both.
+- The first try of the `web-unseen` set stopped because the script could not read one reply. The script was fixed and the whole set was run again.
 - Approvals were off for Vela, because nobody was there to answer.
 - None of the tasks used a login or a site that fights bots. Those are below.
 

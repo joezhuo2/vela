@@ -30,7 +30,7 @@ pub fn clean_rule(s: &str) -> String {
     h.trim_start_matches("*.").trim_start_matches("www.").to_owned()
 }
 
-fn matches(host: &str, rule: &str) -> bool {
+pub fn matches(host: &str, rule: &str) -> bool {
     host == rule || host.strip_suffix(rule).is_some_and(|p| p.ends_with('.'))
 }
 

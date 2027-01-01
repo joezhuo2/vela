@@ -1,0 +1,7 @@
+<!doctype html><title>Field</title><link rel=stylesheet href=base.css><script src=kit.js></script><style>body{margin:4px}</style><iframe id=f title="Input frame" width=300 height=50 style="border:0"></iframe>
+<script>
+const[k,l]=decodeURIComponent(location.hash.slice(1)).split(',');
+f.srcdoc=k==='c'?'<body style="margin:2px"><div id=x role=combobox aria-expanded=false tabindex=0 style="border:1px solid #999;padding:4px;cursor:pointer;font:14px sans-serif">Choose</div><div id=o style="display:none;position:fixed;left:2px;top:2px;background:#fff;border:1px solid #999;font:13px sans-serif;width:280px"><span role=option>Hull</span> <span role=option>Leith</span> <span role=option>Leeds</span> <span role=option>Lewes</span></div>':'<body style="margin:2px"><input placeholder="'+(k==='a'?'0000 0000 0000':'MM / YY')+'" style="width:260px;padding:5px">';
+f.onload=()=>{const d=f.contentDocument,send=v=>top.postMessage({k,v},'*');if(k==='c'){const x=d.getElementById('x'),o=d.getElementById('o');x.onclick=()=>{o.style.display='block';x.setAttribute('aria-expanded',true)};for(const s of o.children){s.style.cursor='pointer';s.onclick=()=>{x.textContent=s.textContent;o.style.display='none';x.setAttribute('aria-expanded',false);send(s.textContent)}}}
+else{const i=d.querySelector('input');i.oninput=()=>{const n=i.value.replace(/\D/g,'').slice(0,k==='a'?12:4);i.value=k==='a'?n.replace(/(\d{4})(?=\d)/g,'$1 '):n.length>2?n.slice(0,2)+' / '+n.slice(2):n;send(i.value)}}};
+</script>

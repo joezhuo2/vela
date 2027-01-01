@@ -1,0 +1,8 @@
+<!doctype html><title>Teams</title><link rel=stylesheet href=base.css><script src=kit.js></script>
+<style>ul{list-style:none;padding:8px;margin:0;min-height:260px;width:220px;background:#f4f4f4;border-radius:8px}li{background:#fff;border:1px solid #ccc;border-radius:5px;padding:8px;margin:6px 0}.over{border-top:3px solid #48f}</style>
+<h1>Teams</h1><div class=row><div><b>Team A</b><ul id=A></ul></div><div><b>Team B</b><ul id=B></ul></div><div><b>Bench</b><ul id=C></ul></div></div><button id=go>Save teams</button> <span id=msg></span>
+<script>
+const put=(u,l)=>l.forEach(x=>u.insertAdjacentHTML('beforeend',`<li draggable=true id="p-${x}">${x}</li>`));put(A,['Ana','Kim','Kimura','Omar']);put(B,['Lee','Noor']);put(C,['Ravi','Sol']);
+for(const u of [A,B,C]){u.ondragstart=e=>e.dataTransfer.setData('text/plain',e.target.id);u.ondragover=e=>{e.preventDefault();document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));e.target.closest('li')?.classList.add('over')};u.ondrop=e=>{e.preventDefault();document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));const d=document.getElementById(e.dataTransfer.getData('text/plain')),li=e.target.closest('li');if(d&&d!==li)u.insertBefore(d,li);kit.effect()}}
+go.onclick=()=>{msg.textContent='Saved';const l=u=>[...u.children].map(x=>x.textContent);kit.submit({A:l(A),B:l(B),C:l(C)})};
+</script>

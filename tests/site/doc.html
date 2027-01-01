@@ -1,0 +1,11 @@
+<!doctype html><html lang=en><head><title>Doc</title><meta name=description content="A test page"><meta property="og:title" content="Doc card"><meta name=csrf-token content=hide-me>
+<link rel=canonical href="/doc.html"><script type="application/ld+json">{"@type":"Article","headline":"Hello"}</script></head>
+<body><nav><a href="/list.html">Books</a><a href="/list.html">Again</a></nav><main><h1>Main <em>title</em></h1><p>Some <b>bold</b> and <a href="/form.html">a link</a>, then <code>x = 1</code>.</p>
+<ul><li>One<ul><li>Inner</li></ul></li><li>Two</li></ul><ol start=3><li>Three</li></ol><table><tr><th>Name</th><th>Price</th></tr><tr><td>Tea</td><td>3 | 4</td></tr></table>
+<pre>a
+
+  b</pre><blockquote>Quoted</blockquote><p style="display:none">Hidden words</p><iframe src="/inner.html" width=300 height=90></iframe>
+<div class=it><h3>Tea</h3><a href="/tea">see</a></div><div class=it><h3>Milk</h3></div></main>
+<form id=join action="/auth/x" method=post><input type=hidden name=csrf value=hide-me-too><label>Email <input name=email type=email value="me@x.com" required></label><label>Pass <input name=pw type=password value=pw-attr></label><select name=size><option>S<option>L</select><button>Join</button></form>
+<div style="height:2500px"></div><p id=net>-</p><script>window.ask=u=>fetch(u).then(r=>r.text()).then(t=>net.textContent='got '+t,()=>net.textContent='failed')</script>
+<button onclick="ask('/data.csv?token=abc123')">Load data</button><button onclick="document.cookie='seen=1';net.textContent=document.cookie">Set cookie</button><button onclick="document.querySelector('[name=pw]').type='text'">Show password</button></body></html>

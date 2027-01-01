@@ -1,13 +1,13 @@
 use crate::cdp::{CLOSED, Cdp, DIALOG, http_get};
 use crate::config::{self, Config};
-use crate::win;
+use crate::{codec, net, win};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 const PAGE_JS: &str = include_str!("page.js");
@@ -35,6 +35,13 @@ struct World {
 }
 
 #[derive(Default)]
+pub struct Setup {
+    pub rules: Vec<Value>,
+    pub size: Option<(i64, i64)>,
+    pub scripted: bool,
+}
+
+#[derive(Default)]
 pub struct TabState {
     inflight: HashMap<String, (Instant, String)>,
     net_at: Option<Instant>,
@@ -58,15 +65,20 @@ pub struct TabState {
     mouse: (f64, f64),
     pub shown: Vec<String>,
     pub shown_url: String,
+    pub net: VecDeque<net::Hit>,
+    pub secret: bool,
+    pub had_secret: bool,
 }
 
 pub struct Tab {
     pub target: String,
     pub sid: String,
     pub opener: String,
+    pub ctx: String,
     pub st: Mutex<TabState>,
     cv: Condvar,
     making: Mutex<()>,
+    setup: OnceLock<Arc<Mutex<Setup>>>,
     cdp: Arc<Cdp>,
     pid: u32,
 }
@@ -82,6 +94,8 @@ pub struct Own {
 struct Pages {
     all: Vec<Own>,
     agents: HashSet<String>,
+    ctxs: HashSet<String>,
+    made: HashSet<String>,
 }
 
 pub struct Browser {
@@ -94,6 +108,7 @@ pub struct Browser {
     opened: Condvar,
     gate: Gate,
     pub pid: u32,
+    at: (u16, String),
 }
 
 fn chrome_path() -> Option<PathBuf> {
@@ -176,7 +191,7 @@ impl Browser {
             }),
         );
         let main = cdp.call("", "Target.getBrowserContexts", json!({}))?["defaultBrowserContextId"].as_str().unwrap_or("").to_owned();
-        let b = Arc::new_cyclic(|me| Self { me: me.clone(), cdp: cdp.clone(), pages: Mutex::default(), creating: Mutex::default(), main, tabs: Mutex::default(), opened: Condvar::new(), gate, pid });
+        let b = Arc::new_cyclic(|me| Self { me: me.clone(), cdp: cdp.clone(), pages: Mutex::default(), creating: Mutex::default(), main, tabs: Mutex::default(), opened: Condvar::new(), gate, pid, at: (port, path.to_owned()) });
         let _ = slot.set(Arc::downgrade(&b));
         for t in cdp.call("", "Target.getTargets", json!({}))?["targetInfos"].as_array().into_iter().flatten() {
             if t["type"] == "page" && b.away(t["targetId"].as_str().unwrap_or("")) {
@@ -292,11 +307,11 @@ impl Browser {
         self.tabs.lock().unwrap().get(sid).cloned()
     }
 
-    fn enable(&self, sid: &str) {
+    fn enable(&self, t: &Tab, sid: &str) {
         self.cdp.send(sid, "Page.enable", json!({}));
         self.cdp.send(sid, "Network.enable", json!({"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}));
-        self.cdp.send(sid, "Fetch.enable", json!({"patterns": [{"resourceType": "Document"}]}));
-        self.cdp.send(sid, "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true, "filter": [{"type": "iframe"}, {"exclude": true}]}));
+        t.intercept(sid);
+        self.cdp.send(sid, "Runtime.runIfWaitingForDebugger", json!({}));
     }
 
     fn adopt(&self, info: &Value, sid: String, notify: &Notify) {
@@ -305,15 +320,22 @@ impl Browser {
             target: s("targetId"),
             sid: sid.clone(),
             opener: s("openerId"),
+            ctx: s("browserContextId"),
             st: Mutex::new(TabState { url: s("url"), title: s("title"), mouse: (640.0, 400.0), ..Default::default() }),
             cv: Condvar::new(),
             making: Mutex::new(()),
+            setup: OnceLock::new(),
             cdp: self.cdp.clone(),
             pid: self.pid,
         });
-        self.tabs.lock().unwrap().insert(sid.clone(), t.clone());
-        self.enable(&sid);
-        self.cdp.send(&sid, "Runtime.runIfWaitingForDebugger", json!({}));
+        {
+            let mut all = self.tabs.lock().unwrap();
+            if let Some(s) = all.values().find(|x| !t.opener.is_empty() && x.target == t.opener).and_then(|o| o.setup.get()) {
+                let _ = t.setup.set(s.clone());
+            }
+            all.insert(sid.clone(), t.clone());
+        }
+        self.enable(&t, &sid);
         notify(Event::TabOpened(t));
         self.opened.notify_all();
     }
@@ -338,7 +360,7 @@ impl Browser {
                 let agent = {
                     let mut g = self.pages.lock().unwrap();
                     g.all.push(Own { id: id.clone(), url: s(&i["url"]), private: i["browserContextId"] != self.main.as_str() });
-                    if g.agents.contains(text(&i["openerId"])) {
+                    if g.agents.contains(text(&i["openerId"])) || g.ctxs.contains(text(&i["browserContextId"])) {
                         g.agents.insert(id.clone());
                     }
                     g.agents.contains(&id)
@@ -352,6 +374,7 @@ impl Browser {
                 let agent = {
                     let mut g = self.pages.lock().unwrap();
                     g.all.retain(|t| p["targetId"] != t.id.as_str());
+                    g.made.remove(text(&p["targetId"]));
                     g.agents.remove(text(&p["targetId"]))
                 };
                 if !agent {
@@ -364,7 +387,7 @@ impl Browser {
                 if info["type"] == "page" && sid.is_empty() {
                     let sure = {
                         let mut g = self.pages.lock().unwrap();
-                        if g.agents.contains(text(&info["openerId"])) {
+                        if g.agents.contains(text(&info["openerId"])) || g.ctxs.contains(text(&info["browserContextId"])) {
                             g.agents.insert(s(&info["targetId"]));
                         }
                         g.agents.contains(text(&info["targetId"]))
@@ -395,8 +418,8 @@ impl Browser {
                     st.worlds.remove(&f);
                     st.kids.insert(f, new.clone());
                     drop(st);
-                    self.tabs.lock().unwrap().insert(new.clone(), t);
-                    self.enable(&new);
+                    self.tabs.lock().unwrap().insert(new.clone(), t.clone());
+                    self.enable(&t, &new);
                 }
                 return;
             }
@@ -459,16 +482,22 @@ impl Browser {
         let Some(t) = self.tab(sid) else { return };
         if method == "Fetch.requestPaused" {
             let url = s(&p["request"]["url"]);
-            if let Err(why) = (self.gate)(&t, &url, p["frameId"] == t.target.as_str()) {
-                self.cdp.send(sid, "Fetch.failRequest", json!({"requestId": p["requestId"], "errorReason": "Aborted"}));
-                t.lock().notes.push(why);
-            } else {
-                self.cdp.send(sid, "Fetch.continueRequest", json!({"requestId": p["requestId"]}));
-            }
+            let ok = if p["resourceType"] == "Document" { (self.gate)(&t, &url, p["frameId"] == t.target.as_str()) } else { Ok(()) };
+            let (how, q) = match ok {
+                Err(why) => {
+                    t.lock().notes.push(why);
+                    ("Fetch.failRequest", json!({"requestId": p["requestId"], "errorReason": "Aborted"}))
+                }
+                Ok(()) => t.setup(|s| s.rules.iter().find(|r| codec::glob(text(&r["url"]), &url)).map(|r| net::apply(r, p))).unwrap_or(("Fetch.continueRequest", json!({"requestId": p["requestId"]}))),
+            };
+            self.cdp.send(sid, how, q);
             return;
         }
         let mut st = t.st.lock().unwrap();
         let main = sid == t.sid;
+        if method.starts_with("Network.") {
+            net::note(&mut st.net, method, p);
+        }
         match method {
             "Page.frameNavigated" => {
                 let f = &p["frame"];
@@ -480,6 +509,7 @@ impl Browser {
                     st.failed = s(&f["unreachableUrl"]);
                     st.frames.clear();
                     st.homes.clear();
+                    st.secret = st.had_secret && p["type"] == "BackForwardCacheRestore";
                     let doc = s(&f["loaderId"]);
                     st.inflight.retain(|k, (_, kind)| *k == doc || kind.starts_with("download"));
                     drop(st);
@@ -500,6 +530,7 @@ impl Browser {
                 drop(st);
                 notify(Event::Navigated(t.clone()));
             }
+            "Page.javascriptDialogOpening" if t.setup(|s| s.scripted) => {}
             "Page.javascriptDialogOpening" => {
                 let (kind, msg) = (s(&p["type"]), s(&p["message"]));
                 if kind == "alert" || kind == "beforeunload" {
@@ -552,7 +583,7 @@ impl Browser {
         t.cv.notify_all();
     }
 
-    pub fn new_tab(&self, ctx: &str) -> Result<Arc<Tab>, String> {
+    pub fn new_tab(&self, ctx: &str, setup: &Arc<Mutex<Setup>>) -> Result<Arc<Tab>, String> {
         let mut p = json!({"url": "about:blank", "newWindow": true, "background": true, "left": AWAY, "top": AWAY, "width": VIEW.0, "height": VIEW.1});
         if !ctx.is_empty() {
             p["browserContextId"] = ctx.into();
@@ -560,20 +591,43 @@ impl Browser {
         let id = {
             let _own = self.creating.lock().unwrap();
             let id = self.cdp.call("", "Target.createTarget", p)?["targetId"].as_str().unwrap_or("").to_owned();
-            self.pages.lock().unwrap().agents.insert(id.clone());
+            let mut g = self.pages.lock().unwrap();
+            g.agents.insert(id.clone());
+            g.made.insert(id.clone());
             id
         };
         let find = |m: &HashMap<String, Arc<Tab>>| m.values().find(|t| t.target == id).cloned();
         let (map, _) = self.opened.wait_timeout_while(self.tabs.lock().unwrap(), Duration::from_secs(10), |m| self.alive() && find(m).is_none()).unwrap();
         let t = find(&map).ok_or("Chrome did not open a tab")?;
         drop(map);
+        t.adopt_setup(setup);
         t.place(false)?;
         t.awake()?;
         Ok(t)
     }
 
-    pub fn new_context(&self) -> Result<String, String> {
-        Ok(self.cdp.call("", "Target.createBrowserContext", json!({"disposeOnDetach": true}))?["browserContextId"].as_str().unwrap_or("").into())
+    pub fn new_context(&self, proxy: &str) -> Result<String, String> {
+        let mut p = json!({"disposeOnDetach": true});
+        if !proxy.is_empty() {
+            p["proxyServer"] = proxy.into();
+        }
+        let id = self.cdp.call("", "Target.createBrowserContext", p)?["browserContextId"].as_str().unwrap_or("").to_owned();
+        self.pages.lock().unwrap().ctxs.insert(id.clone());
+        Ok(id)
+    }
+
+    pub fn stray(&self, t: &Tab) -> bool {
+        let _wait = self.creating.lock().unwrap();
+        let g = self.pages.lock().unwrap();
+        g.ctxs.contains(&t.ctx) && !g.made.contains(&t.target)
+    }
+
+    pub fn link(&self) -> Result<(Arc<Cdp>, std::io::BufReader<std::net::TcpStream>), String> {
+        Cdp::connect(self.at.0, &self.at.1).map_err(|e| e.to_string())
+    }
+
+    pub fn clear_cookies(&self, ctx: &str) -> Result<(), String> {
+        self.cdp.call("", "Storage.clearCookies", json!({"browserContextId": ctx})).map(|_| ())
     }
 
     pub fn drop_context(&self, ctx: &str) {
@@ -606,6 +660,36 @@ impl Tab {
         self.cdp.call(&self.sid, method, p)
     }
 
+    pub fn setup<T>(&self, f: impl FnOnce(&Setup) -> T) -> T {
+        match self.setup.get() {
+            Some(s) => f(&s.lock().unwrap()),
+            None => f(&Setup::default()),
+        }
+    }
+
+    fn intercept(&self, sid: &str) {
+        let (list, wait) = self.setup(|s| {
+            let doc = std::iter::once(json!({"resourceType": "Document"}));
+            (doc.chain(s.rules.iter().map(|r| json!({"urlPattern": r["url"]}))).collect::<Vec<_>>(), !s.rules.is_empty())
+        });
+        self.cdp.send(sid, "Fetch.enable", json!({"patterns": list}));
+        self.cdp.send(sid, "Network.setBypassServiceWorker", json!({"bypass": wait}));
+        self.cdp.send(sid, "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": wait, "flatten": true, "filter": [{"type": "iframe"}, {"exclude": true}]}));
+    }
+
+    pub fn adopt_setup(&self, s: &Arc<Mutex<Setup>>) {
+        if self.setup.set(s.clone()).is_ok() {
+            self.apply();
+        }
+    }
+
+    pub fn apply(&self) {
+        let kids: Vec<String> = self.lock().kids.values().cloned().collect();
+        for sid in kids.iter().chain([&self.sid]) {
+            self.intercept(sid);
+        }
+    }
+
     pub fn close(&self) {
         let _ = self.cdp.call_for("", "Target.closeTarget", json!({"targetId": self.target}), 5);
     }
@@ -614,7 +698,12 @@ impl Tab {
         let id = self.cdp.call("", "Browser.getWindowForTarget", json!({"targetId": self.target}))?["windowId"].clone();
         self.cdp.call("", "Browser.setWindowBounds", json!({"windowId": id, "bounds": {"windowState": "normal"}}))?;
         let (l, t) = if on_screen { (60, 40) } else { (AWAY, AWAY) };
-        self.cdp.call("", "Browser.setWindowBounds", json!({"windowId": id, "bounds": {"left": l, "top": t, "width": VIEW.0, "height": VIEW.1}}))?;
+        let size = self.setup(|s| s.size);
+        let (w, h) = size.map_or(VIEW, |(w, h)| (w.max(500), h + 100));
+        self.cdp.call("", "Browser.setWindowBounds", json!({"windowId": id, "bounds": {"left": l, "top": t, "width": w, "height": h}}))?;
+        if let Some((w, h)) = size {
+            self.call("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 0, "mobile": false}))?;
+        }
         win::tidy(self.pid);
         if on_screen {
             self.call("Page.bringToFront", json!({}))?;
@@ -741,9 +830,9 @@ impl Tab {
                     let r = self.cdp.call(
                         &w.sid,
                         "Runtime.callFunctionOn",
-                        json!({"objectId": o["object"]["objectId"], "functionDeclaration": "function(){return __v.id(this)}", "returnByValue": true}),
+                        json!({"objectId": o["object"]["objectId"], "functionDeclaration": "function(){return this.ownerDocument===document?__v.id(this):0}", "returnByValue": true}),
                     )?;
-                    r["result"]["value"].as_u64().ok_or_else(|| "no owner".into())
+                    r["result"]["value"].as_u64().filter(|n| *n > 0).ok_or_else(|| "no owner".into())
                 };
                 if let Ok(owner) = own() {
                     let mut st = self.lock();
@@ -893,6 +982,11 @@ impl Tab {
         Ok(())
     }
 
+    pub fn wheel(&self, x: f64, y: f64, dx: f64, dy: f64) -> Result<(), String> {
+        self.move_to(x, y, "none")?;
+        self.call("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": dx, "deltaY": dy, "pointerType": "mouse"})).map(|_| ())
+    }
+
     pub fn drag(&self, a: (f64, f64), b: (f64, f64)) -> Result<(), String> {
         self.move_to(a.0, a.1, "none")?;
         self.mouse("mousePressed", a.0, a.1, "left", 1)?;
@@ -1031,6 +1125,47 @@ impl Tab {
             json!({"format": "jpeg", "quality": 60, "clip": {"x": x + px, "y": y + py, "width": w.max(1.0), "height": h.max(1.0), "scale": 1.0 / g(2)}}),
         )?;
         Ok(Shot { b64: r["data"].as_str().unwrap_or("").into(), w: w as i64, h: h as i64 })
+    }
+
+    pub fn full_shot(&self) -> Result<Shot, String> {
+        let v = self.call("Page.getLayoutMetrics", json!({}))?;
+        let g = |k: &str| v["cssContentSize"][k].as_f64().unwrap_or(1.0).max(1.0);
+        let (w, h) = (g("width"), g("height").min(16000.0));
+        let dpr = self.js("devicePixelRatio")?.as_f64().unwrap_or(1.0);
+        let scale = (7900.0 / w.max(h)).min(1.0);
+        let r = self.call(
+            "Page.captureScreenshot",
+            json!({"format": "jpeg", "quality": 60, "captureBeyondViewport": true, "clip": {"x": 0, "y": 0, "width": w, "height": h, "scale": scale / dpr}}),
+        )?;
+        Ok(Shot { b64: r["data"].as_str().unwrap_or("").into(), w: w as i64, h: h as i64 })
+    }
+
+    pub fn pdf(&self) -> Result<Vec<u8>, String> {
+        let r = self.cdp.call_for(&self.sid, "Page.printToPDF", json!({"printBackground": true, "preferCSSPageSize": true}), 40)?;
+        Ok(codec::decode(r["data"].as_str().unwrap_or("")))
+    }
+
+    pub fn cookies(&self) -> Result<Vec<String>, String> {
+        let r = self.call("Network.getCookies", json!({}))?;
+        let line = |c: &Value| {
+            let end = if c["session"] == true { "until the browser closes".into() } else { format!("until {}", codec::iso((c["expires"].as_f64().unwrap_or(0.0) * 1000.0) as u64)[..10].to_owned()) };
+            let flags: Vec<String> = ["httpOnly", "secure"].iter().filter(|k| c[**k] == true).map(|k| (*k).to_owned()).chain(c["sameSite"].as_str().map(|s| format!("sameSite={s}"))).collect();
+            format!("{} | {}{} | {end} | {}", text(&c["name"]), text(&c["domain"]), text(&c["path"]), flags.join(" "))
+        };
+        Ok(r["cookies"].as_array().into_iter().flatten().map(line).collect())
+    }
+
+    pub fn markdown(&self, f: usize, id: u64, depth: usize) -> Result<String, String> {
+        let s = self.on(f, &format!("__v.markdown({id})"))?;
+        let mut out = String::new();
+        for (i, part) in s.as_str().unwrap_or("").split('\u{1}').enumerate() {
+            if i % 2 == 0 {
+                out += part;
+            } else if let Some(k) = part.parse().ok().and_then(|o: u64| self.lock().frames.iter().position(|x| x.1 == f && x.2 == o)).filter(|_| depth < 4) {
+                out += &self.markdown(k + 1, 0, depth + 1).unwrap_or_default();
+            }
+        }
+        Ok(out)
     }
 
     pub fn cast(&self, on: bool) {

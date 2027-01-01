@@ -1,6 +1,7 @@
-use crate::browser::{self, Browser, Event, Notify, Tab};
+use crate::browser::{self, Browser, Event, Notify, Setup, Tab};
 use crate::cdp::DIALOG;
 use crate::config::{self, Config};
+use crate::{net, secrets};
 use crate::safety;
 use crate::view::Page;
 use serde_json::{Value, json};
@@ -11,6 +12,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod endpoint;
 
 const FREEZE: Duration = Duration::from_secs(120);
 const FORGET: Duration = Duration::from_secs(1800);
@@ -49,6 +52,9 @@ struct Data {
     left: Option<Instant>,
     closing: bool,
     sites: Vec<String>,
+    proxy: String,
+    extra: Vec<String>,
+    net: VecDeque<net::Hit>,
 }
 
 impl Data {
@@ -60,6 +66,7 @@ impl Data {
 struct Session {
     name: String,
     isolated: bool,
+    setup: Arc<Mutex<Setup>>,
     line: Mutex<VecDeque<u64>>,
     turn: Condvar,
     d: Mutex<Data>,
@@ -125,13 +132,15 @@ pub struct Hub {
     conns: Mutex<usize>,
     tick: Condvar,
     tag: String,
+    typed: Mutex<Vec<String>>,
+    doors: Mutex<endpoint::Doors>,
 }
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
-fn random() -> String {
+pub fn random() -> String {
     use std::hash::{BuildHasher, Hasher};
     (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
 }
@@ -155,11 +164,11 @@ pub fn parse_ref(s: &str) -> Option<(usize, u64)> {
 pub fn parse_name(s: &str) -> (String, String) {
     let s = s.trim();
     if let Some((r, n)) = s.split_once('"')
-        && !r.trim().contains(' ')
+        && r.trim().chars().all(|c| c.is_alphabetic())
     {
         return (r.trim().to_lowercase(), n.strip_suffix('"').unwrap_or(n).to_owned());
     }
-    (String::new(), s.trim_matches('"').to_owned())
+    (String::new(), s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s).to_owned())
 }
 
 fn spot(s: &str) -> Option<(f64, f64)> {
@@ -210,6 +219,8 @@ pub fn run() -> std::io::Result<()> {
         conns: Mutex::new(0),
         tick: Condvar::new(),
         tag: format!("page-{}", &random()[..6]),
+        typed: Mutex::default(),
+        doors: Mutex::default(),
     });
     let h = hub.clone();
     std::thread::spawn(move || h.housekeeping());
@@ -268,7 +279,7 @@ impl Hub {
             let turn = self.queue(&q, conn);
             std::thread::spawn(move || {
                 let r = turn.and_then(|t| hub.request(&q, conn, t)).unwrap_or_else(|e| Reply { ok: false, text: e, image: None });
-                let mut m = json!({"id": q["id"], "ok": r.ok, "text": r.text});
+                let mut m = json!({"id": q["id"], "ok": r.ok, "text": hub.scrub(r.text)});
                 if let Some(i) = r.image {
                     m["image"] = i.into();
                 }
@@ -277,9 +288,18 @@ impl Hub {
         }
     }
 
+    fn scrub(&self, text: String) -> String {
+        self.typed.lock().unwrap().iter().fold(text, |t, v| {
+            let t = t.replace(v.as_str(), "(secret)");
+            let start: String = v.chars().take(25).collect();
+            if start.len() < v.len() { t.replace(&start, "(secret)") } else { t }
+        })
+    }
+
     fn gone(&self, conn: u64) {
         self.apps.lock().unwrap().retain(|a| a.id != conn);
         self.recast();
+        self.close_doors(conn);
         for s in self.sessions.lock().unwrap().values() {
             let mut d = s.d.lock().unwrap();
             if d.owner == conn {
@@ -402,7 +422,16 @@ impl Hub {
                 let s = (!t.opener.is_empty())
                     .then(|| self.sessions.lock().unwrap().values().find(|s| s.d.lock().unwrap().tabs.iter().any(|x| x.target == t.opener)).cloned())
                     .flatten();
+                let s = s.or_else(|| {
+                    let b = self.browser.lock().unwrap().clone().filter(|b| b.stray(&t))?;
+                    drop(b);
+                    self.sessions.lock().unwrap().values().find(|s| {
+                        let d = s.d.lock().unwrap();
+                        d.ctx == t.ctx || d.extra.contains(&t.ctx)
+                    }).cloned()
+                });
                 let Some(s) = s else { return };
+                t.adopt_setup(&s.setup);
                 let stopped = self.allowed(&s, &t.url()).err();
                 let held = {
                     let mut d = s.d.lock().unwrap();
@@ -456,7 +485,9 @@ impl Hub {
                         let u = t.lock().url.clone();
                         d.last_url = u;
                     }
-                    d.tabs.clear();
+                    for t in std::mem::take(&mut d.tabs) {
+                        keep(&mut d, &t);
+                    }
                     d.active = 0;
                     d.ctx.clear();
                 }
@@ -508,6 +539,7 @@ impl Hub {
                     name: name.into(),
                     isolated,
                     line: Mutex::default(),
+                    setup: Arc::default(),
                     turn: Condvar::new(),
                     free: Condvar::new(),
                     d: Mutex::new(Data {
@@ -527,6 +559,9 @@ impl Hub {
                         left: None,
                         closing: false,
                         sites: vec![],
+                        proxy: String::new(),
+                        extra: vec![],
+                        net: VecDeque::new(),
                     }),
                 })
             })
@@ -558,14 +593,24 @@ impl Hub {
         self.tick.notify_all();
     }
 
+    fn context(&self, s: &Arc<Session>) -> Result<String, String> {
+        let b = self.browser()?;
+        let (ctx, proxy) = {
+            let d = s.d.lock().unwrap();
+            (d.ctx.clone(), d.proxy.clone())
+        };
+        if !s.isolated || !ctx.is_empty() {
+            return Ok(ctx);
+        }
+        let ctx = b.new_context(&proxy)?;
+        s.d.lock().unwrap().ctx.clone_from(&ctx);
+        Ok(ctx)
+    }
+
     fn open_tab(&self, s: &Arc<Session>) -> Result<Arc<Tab>, String> {
         let b = self.browser()?;
-        let mut ctx = s.d.lock().unwrap().ctx.clone();
-        if s.isolated && ctx.is_empty() {
-            ctx = b.new_context()?;
-            s.d.lock().unwrap().ctx.clone_from(&ctx);
-        }
-        let t = b.new_tab(&ctx)?;
+        let ctx = self.context(s)?;
+        let t = b.new_tab(&ctx, &s.setup)?;
         let mut d = s.d.lock().unwrap();
         d.tabs.push(t.clone());
         d.active = d.tabs.len() - 1;
@@ -603,6 +648,7 @@ impl Hub {
             if let Some(t) = d.tabs.get(d.active).filter(|t| t.lock().crashed).cloned() {
                 let at = d.active;
                 d.last_url = t.lock().url.clone();
+                keep(&mut d, &t);
                 d.tabs.remove(at);
                 d.active = d.tabs.len();
                 std::thread::spawn(move || t.close());
@@ -687,6 +733,7 @@ impl Hub {
                 return say("Stopped.");
             }
             "answer" | "take" | "release" | "view" | "settings" | "end" | "forget_flow" | "browse" => return self.from_app(&cmd, q, conn),
+            "connect" => return say(self.connect(q, conn)?),
             _ => {}
         }
         let Some(turn) = turn else { return Err(format!("Unknown command {cmd}.")) };
@@ -720,12 +767,16 @@ impl Hub {
                 d.used = Instant::now();
             }
             hub.publish();
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match hub.job(&s2, &q2) {
-                Err(e) if e.contains(crate::cdp::CLOSED) && matches!(text(&q2, "cmd"), "look" | "open") => {
-                    std::thread::sleep(Duration::from_millis(700));
-                    hub.job(&s2, &q2)
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut r = hub.job(&s2, &q2);
+                for wait in [700, 2500] {
+                    if !r.as_ref().is_err_and(|e| e.contains(crate::cdp::CLOSED)) || !matches!(text(&q2, "cmd"), "look" | "open") {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(wait));
+                    r = hub.job(&s2, &q2);
                 }
-                r => r,
+                r
             })).unwrap_or_else(|_| Err("Vela hit an internal error on this step.".into()));
             {
                 let mut d = s2.d.lock().unwrap();
@@ -865,6 +916,7 @@ impl Hub {
                 if url.is_empty() {
                     return Err("open needs a url.".into());
                 }
+                self.prepare(s, q)?;
                 let step = json!({"do": if q["new_tab"] == true { "open_tab" } else { "open" }, "text": url});
                 self.act(s, &[step], &Value::Null, true)
             }
@@ -889,6 +941,59 @@ impl Hub {
             "flow" => self.flow(s, q),
             c => Err(format!("Unknown command {c}.")),
         }
+    }
+
+    fn prepare(&self, s: &Arc<Session>, q: &Value) -> Result<(), String> {
+        if let Some(p) = q["proxy"].as_str().filter(|p| !p.is_empty()) {
+            let ok = p.split_once("://").is_some_and(|(k, h)| matches!(k, "http" | "https" | "socks4" | "socks5") && h.rsplit_once(':').is_some_and(|(h, n)| !h.is_empty() && !h.contains(['@', '/', ';', ',', ' ']) && n.parse::<u16>().is_ok()));
+            if !ok {
+                return Err("proxy must look like http://host:8080 or socks5://host:1080, without a user name or password".into());
+            }
+            let mut d = s.d.lock().unwrap();
+            if !s.isolated {
+                return Err("A proxy needs isolated:true, because the other sessions share one connection.".into());
+            }
+            if !d.ctx.is_empty() && d.proxy != p {
+                return Err("This session already started without that proxy. Use another session name.".into());
+            }
+            d.proxy = p.into();
+        }
+        let size = match q["size"].as_str().filter(|z| !z.is_empty()) {
+            Some(z) => {
+                let (w, h) = z.split_once('x').and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?))).filter(|(w, h)| (200..=4000).contains(w) && (200..=4000).contains(h)).ok_or("size must look like 390x844, from 200 to 4000")?;
+                Some((w, h))
+            }
+            None => None,
+        };
+        let rules = q["rules"].as_array();
+        for r in rules.into_iter().flatten() {
+            if let Some(host) = net::rule(r)? {
+                let url = text(r, "url");
+                safety::url_ok(&self.cfg.lock().unwrap(), url)?;
+                self.approve(s, "rewrite", url, &format!("{} wants to change what {host} sends or gets in its tabs", s.name))?;
+            }
+        }
+        if size.is_none() && rules.is_none() {
+            return Ok(());
+        }
+        {
+            let mut set = s.setup.lock().unwrap();
+            set.size = size.or(set.size);
+            if let Some(r) = rules {
+                set.rules.clone_from(r);
+            }
+        }
+        let (tabs, held) = {
+            let d = s.d.lock().unwrap();
+            (d.tabs.clone(), d.held.is_some())
+        };
+        for t in tabs {
+            t.apply();
+            if size.is_some() && !held {
+                t.place(false)?;
+            }
+        }
+        Ok(())
     }
 
     fn hold(&self, s: &Arc<Session>, why: &str) {
@@ -973,7 +1078,29 @@ impl Hub {
             return say(format!("The page shows a {kind} dialog: \"{msg}\". Answer it with do:dialog, text:\"accept\" or \"dismiss\"."));
         }
         let on = q["on"].as_str().filter(|o| !o.is_empty());
-        if q["screenshot"] == true {
+        let kind = match text(q, "as") {
+            "" if q["screenshot"] == true => "screenshot",
+            "" if q["text"] == true => "text",
+            k => k,
+        };
+        let js = q["js"].as_str().filter(|j| !j.is_empty());
+        if js.is_some() || q["extract"].is_object() || matches!(kind, "html" | "pdf" | "full_screenshot") {
+            let tabs = s.d.lock().unwrap().tabs.clone();
+            if tabs.iter().any(|t| t.lock().secret) {
+                return Err("A saved secret was typed on this page, so js, extract, html, pdf and full_screenshot are off until it loads another page. The other ways to read it still work.".into());
+            }
+        }
+        if kind == "screenshot" && t.lock().secret {
+            let n = t.lock().frames.len();
+            if (0..=n).any(|f| t.on(f, "__v.exposed()").is_ok_and(|v| v == true)) {
+                return Err("The page shows a saved secret in plain text, so no picture was taken. Hide it again first.".into());
+            }
+        }
+        if kind == "full_screenshot" {
+            let p = t.full_shot()?;
+            return Ok(Reply { ok: true, text: format!("The whole page, {}x{}.", p.w, p.h), image: Some(p.b64) });
+        }
+        if kind == "screenshot" {
             let clip = match on {
                 Some(o) => {
                     let (f, id) = self.find(&t, o, "", Duration::from_secs(3))?;
@@ -988,7 +1115,7 @@ impl Hub {
             let hint = if clip.is_none() { " Click a position with do:click_at, text:\"x,y\"." } else { "" };
             return Ok(Reply { ok: true, text: format!("{}x{}.{hint}", p.w, p.h), image: Some(p.b64) });
         }
-        if let Some(js) = q["js"].as_str().filter(|j| !j.is_empty()) {
+        if let Some(js) = js {
             let v = t.read_only(js)?;
             let out = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
             let cut: String = out.chars().take(2 * crate::view::BUDGET).collect();
@@ -996,6 +1123,9 @@ impl Hub {
             return say(crate::view::wrap(&self.tag, &cut) + more);
         }
         let from = q["from"].as_u64().map(|n| n as usize);
+        if q["extract"].is_object() || !matches!(kind, "" | "text") {
+            return self.read(s, &t, q, kind, on, from);
+        }
         if let Some(o) = on {
             let (f, id) = self.find(&t, o, "", Duration::from_secs(3))?;
             let i = t.on(f, &format!("__v.info({id})"))?;
@@ -1008,7 +1138,7 @@ impl Hub {
             }
             return say(format!("{out}\n{}", crate::view::wrap(&self.tag, &p.lines.join("\n").chars().take(crate::view::BUDGET).collect::<String>())));
         }
-        if q["text"] == true {
+        if kind == "text" {
             let p = self.snapshot(s, &t, json!({"full": true, "main": true, "refs": false}))?;
             return say(match q["find"].as_str() {
                 Some(f) => p.find(&self.tag, f),
@@ -1026,6 +1156,75 @@ impl Hub {
         st.shown = p.lines;
         drop(st);
         say(extra + &body)
+    }
+
+    fn read(&self, s: &Arc<Session>, t: &Arc<Tab>, q: &Value, kind: &str, on: Option<&str>, from: Option<usize>) -> Res {
+        let (f, id) = match on {
+            Some(o) => self.find(t, o, "", Duration::from_secs(3))?,
+            None => (0, 0),
+        };
+        let wrap = |v: &Value| {
+            let full = serde_json::to_string_pretty(v).unwrap_or_default();
+            let cut: String = full.chars().take(4 * crate::view::BUDGET).collect();
+            say(crate::view::wrap(&self.tag, &cut) + if cut.len() < full.len() { "\nCut here; ask for less." } else { "" })
+        };
+        if q["extract"].is_object() {
+            let v = t.on(f, &format!("__v.extract({},{id})", q["extract"]))?;
+            return match v["err"].as_str() {
+                Some(e) => Err(format!("extract failed: {e}")),
+                None => wrap(&v["got"]),
+            };
+        }
+        let list = |v: Value| strings(&v);
+        let lines: Vec<String> = match kind {
+            "markdown" => {
+                t.map_frames();
+                t.markdown(f, id, 0)?.lines().map(str::to_owned).collect()
+            }
+            "html" => t.on(f, &format!("__v.html({id})"))?.as_str().unwrap_or("").lines().map(str::to_owned).collect(),
+            "links" => list(t.on(f, &format!("__v.links({id})"))?),
+            "forms" => {
+                t.map_frames();
+                let n = t.lock().frames.len();
+                let mut all = list(t.js("__v.forms('')")?);
+                all.extend((1..=n).flat_map(|f| list(t.on(f, &format!("__v.forms('f{f}')")).unwrap_or_default())));
+                all
+            }
+            "cookies" => t.cookies()?,
+            "meta" => return wrap(&t.js("__v.meta()")?),
+            "pdf" => return self.save(q, &t.url(), "pdf", &t.pdf()?),
+            "har" => {
+                let d = s.d.lock().unwrap();
+                let open: Vec<_> = d.tabs.iter().map(|t| t.lock()).collect();
+                let h = net::har(d.net.iter().chain(open.iter().flat_map(|t| &t.net)));
+                drop(open);
+                drop(d);
+                let n = h["log"]["entries"].as_array().map_or(0, Vec::len);
+                return self.save(q, &t.url(), "har", h.to_string().as_bytes()).map(|r| Reply { text: format!("{n} requests, without cookies, sign-in headers and bodies. {}", r.text), ..r });
+            }
+            k => return Err(format!("look cannot read as {k}; use text, markdown, html, links, forms, meta, cookies, screenshot, full_screenshot, pdf or har")),
+        };
+        if lines.is_empty() {
+            return say(format!("There is no {kind} here."));
+        }
+        let p = Page::text(t.url(), t.lock().title.clone(), lines);
+        say(match q["find"].as_str().filter(|f| !f.is_empty()) {
+            Some(w) => p.find(&self.tag, w),
+            None => p.show(&self.tag, Some(from.unwrap_or(0)), &[]),
+        })
+    }
+
+    fn save(&self, q: &Value, url: &str, ext: &str, data: &[u8]) -> Res {
+        let path = match q["save_as"].as_str() {
+            Some(p) => p.into(),
+            None => {
+                let dir = config::home().join("saved");
+                std::fs::create_dir_all(&dir).map_err(|e| format!("The folder for saved files could not be made: {e}"))?;
+                dir.join(format!("{}-{}.{ext}", slug(&safety::host(url)), now_ms()))
+            }
+        };
+        std::fs::write(&path, data).map_err(|e| format!("The file could not be saved: {e}"))?;
+        say(format!("Saved to {}", path.display()))
     }
 
     fn notices(&self, s: &Arc<Session>, t: &Arc<Tab>, p: &Page) -> String {
@@ -1375,7 +1574,25 @@ impl Hub {
                     t.on(f, &format!("__v.arm({id})"))?;
                 }
                 press(x, y, if act == "right_click" { "right" } else { "left" }, if act == "double_click" { 2 } else { 1 })?;
-                if act == "click" && t.lock().dialog.is_none() && t.on(f, "__v.missed()").is_ok_and(|m| m == true) && let Ok((x, y)) = t.point(f, id) {
+                for n in 0..6 {
+                    if act != "click" || t.lock().dialog.is_some() {
+                        break;
+                    }
+                    let miss = t.on(f, "__v.missed()").unwrap_or_default();
+                    let moved = miss == "moved";
+                    match miss {
+                        _ if moved && n == 5 => return Err("it keeps moving, so nothing was clicked; try again, or look for a way to pause or sort the list".into()),
+                        _ if moved => {}
+                        Value::String(other) => return Err(format!("the page moved during the click, and it landed on {other}; check what that did")),
+                        Value::Bool(true) if n < 3 => {}
+                        _ => break,
+                    }
+                    let (x, y) = match t.point(f, id) {
+                        Ok(p) => p,
+                        Err(e) if moved => return Err(e),
+                        Err(_) => break,
+                    };
+                    t.on(f, &format!("__v.arm({id})"))?;
                     press(x, y, "left", 1)?;
                 }
                 done()?;
@@ -1420,6 +1637,29 @@ impl Hub {
                 t.drag(a, b2)?;
                 done().map(|()| String::new())
             }
+            "type" if on.is_empty() => {
+                let mut f = 0;
+                let i = loop {
+                    let i = t.on(f, "__v.enter()")?;
+                    let Some(o) = i["frame"].as_u64() else { break i };
+                    t.map_frames();
+                    f = t.lock().frames.iter().position(|x| x.1 == f && x.2 == o).ok_or("the focused frame cannot be reached; use fill with on")? + 1;
+                };
+                if i.is_null() {
+                    return Err("nothing has the cursor; click into the text first, or use fill with on".into());
+                }
+                if safety::secret(&i) {
+                    rec["text"] = "".into();
+                    return Err("the cursor is in a password or card field; use fill with on".into());
+                }
+                for (n, line) in val.split('\n').enumerate() {
+                    if n > 0 {
+                        self.enter(s, &t)?;
+                    }
+                    t.type_text(line, line.chars().count() <= 60)?;
+                }
+                done().map(|()| String::new())
+            }
             "fill" | "type" => {
                 let (f, id) = target(on)?;
                 let i = info(f, id)?;
@@ -1431,15 +1671,35 @@ impl Hub {
                 if i["edit"] != true && !matches!(text(&i, "tag"), "INPUT" | "TEXTAREA") {
                     return Err(format!("{} \"{}\" is not a text field", text(&i, "role"), text(&i, "name")));
                 }
+                let named = text(step, "secret");
+                let saved = if named.is_empty() { None } else { Some(self.secret(s, &t, f, &i, named)?) };
+                let val = saved.unwrap_or(val);
                 if safety::secret(&i) {
                     rec["text"] = "".into();
-                    rec["secret"] = true.into();
+                    rec["secret"] = if named.is_empty() { true.into() } else { named.into() };
                     if val.is_empty() {
                         self.hold(s, &format!("Type {} yourself, then hand back.", text(&i, "name")));
                         self.wait_free(s)?;
                         return Ok("the user filled it".into());
                     }
-                    self.approve(s, "password", &t.url(), &format!("Type into \"{}\"", text(&i, "name")))?;
+                    let what = if named.is_empty() { String::new() } else { format!("the saved secret {named} ") };
+                    let at = t.on(f, "location.href")?;
+                    self.approve(s, "password", &t.url(), &format!("Type {what}into \"{}\"", text(&i, "name")))?;
+                    if !named.is_empty() {
+                        if t.on(f, "location.href")? != at {
+                            return Err("the page changed while waiting, so the secret was not typed".into());
+                        }
+                        t.on(f, &format!("__v.hush({id})"))?;
+                        {
+                            let mut st = t.lock();
+                            st.secret = true;
+                            st.had_secret = true;
+                        }
+                        let mut all = self.typed.lock().unwrap();
+                        if val.chars().count() >= 4 && !all.contains(&val) {
+                            all.push(val.clone());
+                        }
+                    }
                 }
                 if matches!(kind.as_str(), "date" | "time" | "datetime-local" | "month" | "week" | "color" | "range") {
                     let got = t.on(f, &format!("__v.set({id},{})", json!(val)))?;
@@ -1476,6 +1736,9 @@ impl Hub {
                     self.enter(s, &t)?;
                     done()?;
                 }
+                if !named.is_empty() {
+                    return Ok(format!("typed the saved secret {named}"));
+                }
                 Ok(String::new())
             }
             "select" => {
@@ -1484,6 +1747,12 @@ impl Hub {
                 describe(f, &i);
                 if i["disabled"] == true {
                     return Err("it is disabled".into());
+                }
+                if i["edit"] == true {
+                    let (x, y) = t.point(f, id)?;
+                    press(x, y, "left", 1)?;
+                    let ok = t.on(f, &format!("__v.choose({id},{})", json!(val)))? == true;
+                    return if ok { Ok(format!("selected \"{val}\"")) } else { Err(format!("\"{val}\" is not in this text exactly like that")) };
                 }
                 let r = t.on(f, &format!("__v.pick({id},{})", json!(val)))?;
                 if let Some(e) = r["err"].as_str() {
@@ -1515,6 +1784,19 @@ impl Hub {
                 }
                 done().map(|()| String::new())
             }
+            "scroll" if spot(on).is_some() => {
+                let (x, y) = spot(on).unwrap_or_default();
+                let (dx, dy) = match val.as_str() {
+                    "" | "down" => (0.0, 500.0),
+                    "up" => (0.0, -500.0),
+                    "left" => (-500.0, 0.0),
+                    "right" => (500.0, 0.0),
+                    _ => return Err("at a position, scroll takes down, up, left or right".into()),
+                };
+                t.wheel(x, y, dx, dy)?;
+                std::thread::sleep(Duration::from_millis(300));
+                done().map(|()| String::new())
+            }
             "scroll" => {
                 let (f, id) = if on.is_empty() { (0, 0) } else { target(on)? };
                 if val == "end" {
@@ -1537,12 +1819,14 @@ impl Hub {
                     "up" => -0.85,
                     "top" => -9999.0,
                     "bottom" => 9999.0,
-                    v => v.parse().map_err(|_| "scroll takes down, up, top, bottom or end")?,
+                    "right" => 0.85,
+                    "left" => -0.85,
+                    v => v.strip_suffix('%').map_or_else(|| v.parse::<f64>(), |p| p.trim().parse::<f64>().map(|p| p / 100.0)).map_err(|_| "scroll takes down, up, left, right, top, bottom, end, a number of screens like 5, or a place like 80%")?,
                 };
-                let moved = t.on(f, &format!("__v.scroll({id},{dy})"))?;
+                let r = t.on(f, &format!("__v.scroll({id},{dy},{},{})", matches!(val.as_str(), "left" | "right"), val.ends_with('%')))?;
                 done()?;
-                let y = t.js("(e=>[Math.floor(e.scrollTop/innerHeight)+1,Math.ceil(e.scrollHeight/innerHeight)])(document.scrollingElement)")?;
-                Ok(if moved == 0 { "already at the end, nothing scrolled".into() } else if id == 0 { format!("now at screen {} of {}", y[0], y[1]) } else { String::new() })
+                let area = if r["root"] == true { "" } else { " of this area" };
+                Ok(if r["moved"] == 0 { format!("already at the end{area}, nothing scrolled") } else { format!("now at screen {} of {}{area}", r["at"], r["of"]) })
             }
             "upload" => {
                 let (f, id) = target(on)?;
@@ -1594,6 +1878,14 @@ impl Hub {
                 t.call("Page.reload", json!({}))?;
                 done().map(|()| String::new())
             }
+            "clear_cookies" => {
+                let ctx = s.d.lock().unwrap().ctx.clone();
+                if !s.isolated || ctx.is_empty() {
+                    return Err("only an isolated session can clear its cookies; this one shares the user's logins".into());
+                }
+                self.browser()?.clear_cookies(&ctx)?;
+                Ok("cookies cleared; reload to see the page without them".into())
+            }
             "dialog" => {
                 let msg = t.lock().dialog.clone().ok_or("no dialog is open")?.1;
                 let accept = val != "dismiss";
@@ -1604,8 +1896,30 @@ impl Hub {
                 done().map(|()| String::new())
             }
             "" => Err("each step needs do".into()),
-            a => Err(format!("unknown step {a}; use click, fill, select, check, uncheck, press, hover, scroll, drag, upload, wait, back, forward, reload, dialog, click_at, double_click, right_click or open")),
+            a => Err(format!("unknown step {a}; use click, fill, type, select, check, uncheck, press, hover, scroll, drag, upload, wait, back, forward, reload, dialog, clear_cookies, click_at, double_click, right_click or open")),
         }
+    }
+
+    fn secret(&self, s: &Arc<Session>, t: &Arc<Tab>, f: usize, i: &Value, name: &str) -> Result<String, String> {
+        if !safety::secret(i) {
+            return Err("a saved secret only goes into a password, code or card field".into());
+        }
+        let at = t.on(f, "location.href")?;
+        let at = at.as_str().unwrap_or("");
+        let host = safety::host(at);
+        let here = |site: &str| safety::matches(&host, site);
+        let Some((_, value)) = secrets::get(name)?.filter(|(site, _)| here(site)) else {
+            let own: Vec<String> = secrets::list()?.into_iter().filter(|x| here(&x.1)).map(|x| x.0).collect();
+            return Err(format!("there is no secret {name} for {host}; saved for it: {}. The user adds one with: vela secret add {name} {host}", if own.is_empty() { "none".into() } else { own.join(", ") }));
+        };
+        if !at.starts_with("https://") && !safety::local(&host) {
+            return Err("this page is not encrypted (http), so the secret was not typed".into());
+        }
+        let set = s.setup.lock().unwrap();
+        if set.scripted || set.rules.iter().any(|r| r["block"] != true && here(&safety::host(text(r, "url")))) {
+            return Err("this session changes what the site sends, so saved secrets are off in it".into());
+        }
+        Ok(value)
     }
 
     fn guard_enter(&self, s: &Arc<Session>, t: &Arc<Tab>) -> Result<(), String> {
@@ -1698,7 +2012,7 @@ impl Hub {
                 let (used, end, skip, tab) = {
                     let d = s.d.lock().unwrap();
                     let end = d.left.map_or(d.used + FORGET, |l| l + LEFT);
-                    (d.used, end, d.busy || d.held.is_some(), d.tabs.get(d.active).cloned())
+                    (d.used, end, d.busy || d.held.is_some() || s.setup.lock().unwrap().scripted, d.tabs.get(d.active).cloned())
                 };
                 if skip {
                     continue;
@@ -1728,7 +2042,7 @@ impl Hub {
             let none = free && self.sessions.lock().unwrap().is_empty();
             let unused = all.iter().all(|s| {
                 let d = s.d.lock().unwrap();
-                d.tabs.is_empty() && !d.busy && d.held.is_none()
+                d.tabs.is_empty() && !d.busy && d.held.is_none() && !s.setup.lock().unwrap().scripted
             });
             if (conns == 0 && none) || (unused && free && self.browser.lock().unwrap().is_some()) {
                 let at = *idle.get_or_insert(now) + Duration::from_secs(20);
@@ -1756,8 +2070,15 @@ impl Hub {
     }
 }
 
+fn keep(d: &mut Data, t: &Arc<Tab>) {
+    d.net.append(&mut t.lock().net);
+    let n = d.net.len().saturating_sub(1000);
+    d.net.drain(..n);
+}
+
 fn drop_tab(d: &mut Data, t: &Arc<Tab>) {
     if let Some(i) = d.tabs.iter().position(|x| Arc::ptr_eq(x, t)) {
+        keep(d, t);
         if d.tabs.len() == 1 {
             d.last_url = t.lock().url.clone();
         }
@@ -1805,6 +2126,10 @@ mod tests {
         assert_eq!(parse_ref("[f2e7 button Save]"), Some((2, 7)));
         assert_eq!(parse_ref("email"), None);
         assert_eq!(parse_name("button \"Save \"all\"\""), ("button".into(), "Save \"all\"".into()));
+        assert_eq!(parse_name("\"Save\""), (String::new(), "Save".into()));
+        for css in ["[aria-label=\"Select A\"]", "tr:has-text(\"ACME\") button"] {
+            assert_eq!(parse_name(css), (String::new(), css.into()));
+        }
         assert_eq!(parse_name("Sign in"), (String::new(), "Sign in".into()));
     }
 
