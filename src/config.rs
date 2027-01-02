@@ -21,6 +21,7 @@ pub struct Config {
     pub allow: Vec<String>,
     pub block: Vec<String>,
     pub always: Vec<(String, String)>,
+    pub files: Vec<String>,
     pub block_ads: bool,
 }
 
@@ -37,7 +38,7 @@ pub const KINDS: [(&str, &str); 8] = [
 
 impl Default for Config {
     fn default() -> Self {
-        Self { ask: KINDS.iter().map(|k| k.0.into()).collect(), allow: vec![], block: vec![], always: vec![], block_ads: true }
+        Self { ask: KINDS.iter().map(|k| k.0.into()).collect(), allow: vec![], block: vec![], always: vec![], files: vec![], block_ads: true }
     }
 }
 
@@ -61,12 +62,18 @@ impl Config {
                 .flatten()
                 .filter_map(|p| Some((p[0].as_str()?.to_owned(), p[1].as_str()?.to_owned())))
                 .collect(),
+            files: list("files").unwrap_or_default(),
             block_ads: v["block_ads"].as_bool().unwrap_or(true),
         }
     }
 
     pub fn json(&self) -> Value {
-        json!({"version": 3, "ask": self.ask, "allow": self.allow, "block": self.block, "always": self.always, "block_ads": self.block_ads})
+        json!({"version": 3, "ask": self.ask, "allow": self.allow, "block": self.block, "always": self.always, "files": self.files, "block_ads": self.block_ads})
+    }
+
+    pub fn trusts(&self, file: &str) -> bool {
+        let Ok(file) = std::fs::canonicalize(file) else { return false };
+        self.files.iter().any(|d| std::fs::canonicalize(d).is_ok_and(|d| file.starts_with(d)))
     }
 
     pub fn load() -> Self {
@@ -97,5 +104,17 @@ mod tests {
         assert_eq!(Config::from(&json!({"version": 2, "ask": []})).ask, ["rewrite", "connect"]);
         let off = Config { ask: vec!["send".into()], ..old };
         assert_eq!(Config::from(&off.json()), off);
+    }
+
+    #[test]
+    fn only_files_in_a_listed_folder_are_trusted() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let c = Config { files: vec![format!("{root}/src")], ..Config::default() };
+        assert_eq!(Config::from(&c.json()), c);
+        assert!(c.trusts(&format!("{root}/src/hub/endpoint.rs")));
+        assert!(c.trusts(&format!("{}\\SRC\\hub.rs", root.replace('/', "\\"))));
+        assert!(!c.trusts(&format!("{root}/src/../Cargo.toml")));
+        assert!(!c.trusts(&format!("{root}/src/missing.pdf")));
+        assert!(!Config::default().trusts(&format!("{root}/src/hub.rs")));
     }
 }
