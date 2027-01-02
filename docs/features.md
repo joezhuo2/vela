@@ -34,7 +34,7 @@ One call can hold many steps, such as a whole form. All steps and targets are in
 
 - **Take control** puts the real Chrome window in front of you. Hand it back when you are done.
 - **Approvals** wait under the page title. See [safety.md](safety.md).
-- **Settings** has approvals, blocked and allowed sites, and ad blocking.
+- **Settings** has approvals, blocked and allowed sites, folders to upload from without asking, and ad blocking.
 
 `Ctrl+T` opens a site in your own browser, and `Ctrl+,` opens the settings.
 

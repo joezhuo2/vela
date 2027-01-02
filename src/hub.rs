@@ -1839,7 +1839,10 @@ impl Hub {
                 if let Some(m) = files.iter().find(|p| !std::path::Path::new(p).is_file()) {
                     return Err(format!("there is no file at {m}"));
                 }
-                self.approve(s, "upload", &t.url(), &format!("Upload {}", files.join(", ")))?;
+                let c = self.cfg.lock().unwrap().clone();
+                if !files.iter().all(|p| c.trusts(p)) {
+                    self.approve(s, "upload", &t.url(), &format!("Upload {}", files.join(", ")))?;
+                }
                 t.files(f, id, &files)?;
                 done().map(|()| String::new())
             }

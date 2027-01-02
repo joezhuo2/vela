@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3] - 2027-01-01
+
+Agents can attach your resume without a question each time.
+
+### Added
+
+- **Folders to upload from without asking.** Add a folder in Settings, and agents can upload the files in it without your yes. Every other upload still asks.
+
 ## [0.1.2] - 2027-01-01
 
 Fewer missed steps on hard pages, more ways to read a page, and a way in for Playwright and Puppeteer.

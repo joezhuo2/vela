@@ -21,6 +21,14 @@ Vela remembers which sites you opened in [your own browser](features.md#your-bro
 - A site shown inside another page, such as a "Sign in with" box, does not ask.
 - Isolated sessions do not ask, because they have none of your logins.
 
+## Uploads without asking
+
+Under **Folders to upload from without asking** in Settings, add a folder such as the one with your resumes. An agent can then upload any file in it, or in its subfolders, to any site without your yes. Every other file still asks. Sending a form still asks too.
+
+> [!WARNING]
+> An agent that can write to that folder can also put other files there, so keep
+> only files in it that you would send to a stranger.
+
 ## Blocked and allowed sites
 
 Blocked sites never open for an agent. If you list allowed sites, agents can only open those. Your own tabs are not limited.

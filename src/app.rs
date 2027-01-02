@@ -113,6 +113,7 @@ struct App {
     adding: bool,
     block: String,
     allow: String,
+    files: String,
     error: Option<(String, Instant)>,
     asks: usize,
     card: (Value, Instant),
@@ -162,6 +163,7 @@ pub fn run() {
                 adding: ui["adding"] == true,
                 block: s("block"),
                 allow: s("allow"),
+                files: s("files"),
                 error: None,
                 asks: 0,
                 card: (Value::Null, Instant::now()),
@@ -451,7 +453,7 @@ impl App {
     fn remember(&mut self, ctx: &egui::Context) {
         let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())).unwrap_or(vec2(1180.0, 760.0));
         let v = json!({"size": [size.x.round(), size.y.round()], "session": self.session, "settings": self.settings, "flows": self.flows, "side": self.side,
-                       "url": self.url, "adding": self.adding, "block": self.block, "allow": self.allow})
+                       "url": self.url, "adding": self.adding, "block": self.block, "allow": self.allow, "files": self.files})
         .to_string();
         if v != self.saved && !ctx.input(|i| i.pointer.any_down()) {
             let _ = config::write(&config::home().join("window.json"), &v);
@@ -927,12 +929,14 @@ impl App {
                             }
                         }
                         head(ui, "Blocked sites");
-                        site_list(ui, &mut set.block, &mut self.block, "Site to block");
+                        site_list(ui, &mut set.block, &mut self.block, "Site to block", site_rule);
                         head(ui, "Allowed sites");
                         if set.allow.is_empty() {
                             note(ui, "Every site is allowed. Add one to allow only the sites listed here.");
                         }
-                        site_list(ui, &mut set.allow, &mut self.allow, "Site to allow");
+                        site_list(ui, &mut set.allow, &mut self.allow, "Site to allow", site_rule);
+                        head(ui, "Folders to upload from without asking");
+                        site_list(ui, &mut set.files, &mut self.files, "Folder, such as C:\\Users\\me\\resumes", folder_rule);
                         if !set.always.is_empty() {
                             head(ui, "Always allowed without asking");
                             let mut drop_at = None;
@@ -986,7 +990,18 @@ fn removable(ui: &mut Ui, t: &str) -> bool {
     icon_at(ui, Rect::from_center_size(pos2(r.right() - BTN / 2.0, r.center().y), Vec2::splat(BTN)), icon::X, "Remove", FAINT).clicked()
 }
 
-fn site_list(ui: &mut Ui, list: &mut Vec<String>, draft: &mut String, hint: &str) {
+fn site_rule(draft: &str) -> Option<String> {
+    let rule = safety::clean_rule(draft);
+    (rule.contains('.') || rule == "localhost").then_some(rule)
+}
+
+fn folder_rule(draft: &str) -> Option<String> {
+    let p = draft.trim().trim_matches('"');
+    let local = p.as_bytes().get(1) == Some(&b':') && std::path::Path::new(p).is_absolute();
+    (local && std::path::Path::new(p).is_dir()).then(|| p.to_owned())
+}
+
+fn site_list(ui: &mut Ui, list: &mut Vec<String>, draft: &mut String, hint: &str, rule: fn(&str) -> Option<String>) {
     let mut gone = None;
     for (i, s) in list.iter().enumerate() {
         ui.push_id((hint, i), |ui| {
@@ -1002,10 +1017,10 @@ fn site_list(ui: &mut Ui, list: &mut Vec<String>, draft: &mut String, hint: &str
     let bw = button_width(ui, "Add");
     let f = Rect::from_min_size(r.min, vec2(r.width() - bw - S8, BTN));
     let (resp, go) = field(ui, f, draft, hint);
-    let rule = safety::clean_rule(draft);
-    let ok = rule.contains('.') || rule == "localhost";
+    let rule = rule(draft);
     let b = Rect::from_min_size(pos2(f.right() + S8, f.top()), vec2(bw, BTN));
-    if button_at(ui, b, "Add", Look::Soft, ok).clicked() || (go && ok) {
+    if button_at(ui, b, "Add", Look::Soft, rule.is_some()).clicked() || go {
+        let Some(rule) = rule else { return };
         if !list.contains(&rule) {
             list.push(rule);
         }
